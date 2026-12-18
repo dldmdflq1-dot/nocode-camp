@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>🍡 탕후루 탑 오르기</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #2b1b3d; overflow: hidden; font-family: "Pretendard", "Malgun Gothic", sans-serif; user-select: none; -webkit-user-select: none; }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #game { background: #ffb37a; border-radius: 12px; box-shadow: 0 10px 40px rgba(0,0,0,.4); touch-action: none; }
+  #pad { position: fixed; left: 0; right: 0; bottom: 14px; display: none; justify-content: space-between; padding: 0 16px; pointer-events: none; }
+  #pad div { display: flex; gap: 12px; }
+  #pad button { pointer-events: auto; width: 74px; height: 74px; border-radius: 50%; border: 3px solid #fff; background: rgba(0,0,0,.35); color: #fff; font-size: 30px; }
+  #pad button.on { background: rgba(255,255,255,.4); }
+  @media (pointer: coarse) { #pad { display: flex; } }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game" width="480" height="720"></canvas></div>
+<div id="pad">
+  <div><button data-k="left">◀</button><button data-k="right">▶</button></div>
+  <div><button data-k="jump">⤒</button></div>
+</div>
+<script>
+/* ════════════════════════════════════════
+   🍡 탕후루 탑 오르기 — 기본 탑
+   ←→ (A D) 이동, 스페이스 (↑ W) 점프, R 다시 하기
+   ════════════════════════════════════════ */
+const cv = document.getElementById("game");
+const ctx = cv.getContext("2d");
+const W = 480, H = 720;            // 게임 화면 크기 (고정)
+
+/* ── 탑 모양: 층마다 발판 [왼쪽 x, 너비] — 매번 똑같은 탑 ── */
+const FLOOR_H = 110;               // 층 사이 높이
+const GROUND_Y = 0;                // 0층(바닥) 높이. 위로 갈수록 y가 작아져요(음수)
+const TOWER = [
+  [[0, 480]],                      // 0층 바닥
+  [[60, 110], [300, 110]],         // 1층
+  [[180, 100], [380, 100]],        // 2층
+  [[20, 100], [260, 100]],         // 3층
+  [[140, 90], [360, 100]],         // 4층
+  [[30, 90], [250, 90]],           // 5층
+  [[150, 80], [370, 90]],          // 6층
+  [[30, 90], [260, 80]],           // 7층
+  [[160, 80], [380, 80]],          // 8층
+  [[50, 80], [280, 80]],           // 9층
+  [[160, 160]]                     // 10층 꼭대기 🏁
+];
+const TOP = TOWER.length - 1;
+const platforms = [];
+TOWER.forEach((row, floor) => row.forEach(([x, w]) => platforms.push({ x, y: GROUND_Y - floor * FLOOR_H, w, h: 14, floor })));
+
+/* ── 캐릭터 ── */
+const player = { x: 220, y: GROUND_Y - 40, w: 34, h: 40, vx: 0, vy: 0, onGround: false, face: 1, floor: 0 };
+const SPEED = 270, GRAVITY = 1900, JUMP = 780;
+let coyote = 0, jumpBuf = 0;       // 발판에서 막 떨어져도 0.1초는 점프 되게, 점프를 살짝 먼저 눌러도 되게
+
+/* ── 게임 상태 ── */
+let camY = GROUND_Y - H + 60;      // 카메라(화면 맨 위가 탑의 어디인지)
+let started = false, finished = false, startTime = 0, clearTime = 0, best = 0;
+
+/* ── 키 입력 ── */
+const keys = { left: false, right: false, jump: false };
+const KEYMAP = { ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right", Space: "jump", ArrowUp: "jump", KeyW: "jump" };
+addEventListener("keydown", e => {
+  if (e.code === "KeyR") return restart();
+  const k = KEYMAP[e.code]; if (!k) return;
+  e.preventDefault();
+  if (k === "jump" && !keys.jump) jumpBuf = 0.12;
+  keys[k] = true;
+});
+addEventListener("keyup", e => { const k = KEYMAP[e.code]; if (k) keys[k] = false; });
+document.querySelectorAll("#pad button").forEach(b => {
+  const k = b.dataset.k;
+  b.addEventListener("pointerdown", e => { e.preventDefault(); if (k === "jump") jumpBuf = 0.12; keys[k] = true; b.classList.add("on"); });
+  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => b.addEventListener(ev, () => { keys[k] = false; b.classList.remove("on"); }));
+});
+cv.addEventListener("pointerdown", () => { if (finished) restart(); });
+
+function restart() {
+  Object.assign(player, { x: 220, y: GROUND_Y - 40, vx: 0, vy: 0, onGround: false, floor: 0 });
+  started = false; finished = false; clearTime = 0;
+}
+
+/* ── 움직이기 ── */
+function update(dt) {
+  if (finished) return;
+  const dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  if (dir && !started) { started = true; startTime = performance.now(); }
+  player.vx = dir * SPEED;
+  if (dir) player.face = dir;
+
+  // 점프
+  coyote = player.onGround ? 0.1 : Math.max(0, coyote - dt);
+  jumpBuf = Math.max(0, jumpBuf - dt);
+  if (jumpBuf > 0 && coyote > 0) {
+    player.vy = -JUMP; coyote = 0; jumpBuf = 0; player.onGround = false;
+    if (!started) { started = true; startTime = performance.now(); }
+  }
+  if (!keys.jump && player.vy < -300) player.vy = -300;   // 짧게 누르면 낮게
+
+  // 중력
+  player.vy = Math.min(player.vy + GRAVITY * dt, 1400);
+
+  // 옆으로
+  player.x += player.vx * dt;
+  player.x = Math.max(0, Math.min(W - player.w, player.x));
+
+  // 위아래 (발판은 위에서 내려올 때만 밟혀요 — 아래에서는 뚫고 올라가요)
+  const oldBottom = player.y + player.h;
+  player.y += player.vy * dt;
+  player.onGround = false;
+  if (player.vy >= 0) {
+    for (const p of platforms) {
+      const bottom = player.y + player.h;
+      if (player.x + player.w > p.x + 4 && player.x < p.x + p.w - 4 && oldBottom <= p.y && bottom >= p.y) {
+        player.y = p.y - player.h; player.vy = 0; player.onGround = true; player.floor = p.floor;
+        if (p.floor === TOP) finish();
+        break;
+      }
+    }
+  }
+}
+
+function finish() {
+  if (finished) return;
+  finished = true;
+  clearTime = (performance.now() - startTime) / 1000;
+  if (!best || clearTime < best) best = clearTime;
+}
+
+/* ── 그리기 ── */
+const FRUITS = ["#e8344e", "#ff6b81", "#7bd389", "#9b5de5", "#ffbe0b"];
+function drawPlatform(p) {
+  const y = p.y - camY;
+  if (y < -30 || y > H + 30) return;
+  if (p.floor === 0) {                       // 바닥
+    ctx.fillStyle = "#8a4b2a"; ctx.fillRect(p.x, y, p.w, H);
+    ctx.fillStyle = "#c97b4a"; ctx.fillRect(p.x, y, p.w, 8);
+    return;
+  }
+  ctx.strokeStyle = "#c58a4f"; ctx.lineWidth = 5;   // 꼬치
+  ctx.beginPath(); ctx.moveTo(p.x - 6, y + 8); ctx.lineTo(p.x + p.w + 6, y + 8); ctx.stroke();
+  const n = Math.max(2, Math.round(p.w / 22)), r = p.w / n / 2;
+  for (let i = 0; i < n; i++) {                     // 과일 + 설탕 코팅 반짝
+    const cx = p.x + r + i * r * 2, cy = y + 8;
+    ctx.fillStyle = FRUITS[(p.floor + i) % FRUITS.length];
+    ctx.beginPath(); ctx.arc(cx, cy, Math.min(r, 12), 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,.6)";
+    ctx.beginPath(); ctx.arc(cx - 4, cy - 4, 3, 0, Math.PI * 2); ctx.fill();
+  }
+  if (p.floor === TOP) { ctx.font = "40px serif"; ctx.textAlign = "center"; ctx.fillText("🏁", p.x + p.w / 2, y - 10); }
+}
+
+function drawBackground() {
+  const t = Math.max(0, Math.min(1, (GROUND_Y - H + 60 - camY) / (TOP * FLOOR_H)));   // 높이 올라갈수록 노을 → 밤하늘
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, `hsl(${30 - t * 110}, ${85 - t * 30}%, ${74 - t * 44}%)`);
+  g.addColorStop(1, `hsl(${35 - t * 80}, 90%, ${84 - t * 40}%)`);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "rgba(255,255,255,.12)";                          // 탑 벽돌 줄
+  for (let i = -1; i < 9; i++) { const y = ((i * 110 - camY * 0.5) % 990 + 990) % 990 - 110; ctx.fillRect(0, y, W, 2); }
+}
+
+function drawPlayer() {
+  const y = player.y - camY;
+  ctx.save();
+  ctx.translate(player.x + player.w / 2, y + player.h / 2);
+  ctx.scale(player.face, 1);
+  ctx.font = "38px serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText("🐹", 0, 2);
+  ctx.restore();
+}
+
+function drawHUD() {
+  ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(0, 0, W, 56);
+  ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+  ctx.font = "bold 26px sans-serif"; ctx.fillText(`🍡 ${player.floor}층 / ${TOP}층`, 14, 28);
+  const sec = finished ? clearTime : started ? (performance.now() - startTime) / 1000 : 0;
+  ctx.textAlign = "right"; ctx.fillText(`⏱ ${sec.toFixed(1)}초`, W - 14, 28);
+  if (!started && !finished) {
+    ctx.textAlign = "center"; ctx.font = "bold 22px sans-serif";
+    ctx.fillStyle = "rgba(0,0,0,.45)"; ctx.fillRect(40, 76, W - 80, 70);
+    ctx.fillStyle = "#fff"; ctx.fillText("←→ 이동 · 스페이스 점프", W / 2, 98); ctx.fillText("꼭대기 🏁까지 올라가요!", W / 2, 126);
+  }
+  if (finished) {
+    ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = "center"; ctx.fillStyle = "#fff";
+    ctx.font = "bold 46px sans-serif"; ctx.fillText(`🎉 ${clearTime.toFixed(1)}초`, W / 2, H / 2 - 40);
+    ctx.font = "24px sans-serif"; ctx.fillText(`내 최고 기록 ${best.toFixed(1)}초`, W / 2, H / 2 + 10);
+    ctx.fillText("R 또는 화면을 누르면 다시 하기", W / 2, H / 2 + 54);
+  }
+}
+
+/* ── 게임 루프 ── */
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.033, (now - last) / 1000); last = now;
+  update(dt);
+  const target = player.y - H * 0.6;                  // 카메라가 캐릭터를 따라가요
+  camY += (Math.min(target, GROUND_Y - H + 60) - camY) * Math.min(1, dt * 6);
+  drawBackground();
+  platforms.forEach(drawPlatform);
+  drawPlayer();
+  drawHUD();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+/* ── 화면 크기에 맞게 (비율 유지) ── */
+function fit() {
+  const s = Math.min(innerWidth / W, innerHeight / H) * 0.98;
+  cv.style.width = W * s + "px"; cv.style.height = H * s + "px";
+}
+addEventListener("resize", fit); fit();
+</script>
+</body>
+</html>
