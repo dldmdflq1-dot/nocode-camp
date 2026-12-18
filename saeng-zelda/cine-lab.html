@@ -1,0 +1,1467 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>생젤다 컷신 미리보기</title>
+<style>
+@font-face{font-family:'Galmuri';src:url('fonts/Galmuri11.woff2') format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:'Galmuri';src:url('fonts/Galmuri11-Bold.woff2') format('woff2');font-weight:700;font-display:swap}
+@font-face{font-family:'BrushTitle';src:url('fonts/BrushTitle.woff2') format('woff2');font-display:swap}
+html,body{margin:0;height:100%;background:#140e26;color:#fff;font-family:Galmuri,sans-serif}
+#menu{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;box-sizing:border-box;text-align:center}
+#menu h1{font-size:26px;margin:0 0 4px;color:#ffd65a}
+#menu p{margin:0;opacity:.8;font-size:15px;line-height:1.6}
+#menu button{font:700 20px Galmuri,sans-serif;width:min(360px,90vw);padding:16px;border-radius:12px;border:3px solid #fff;background:#1b1430;color:#ffd65a;cursor:pointer}
+#menu button:hover{background:#2a2050}
+#bar{position:fixed;left:0;right:0;bottom:0;height:6px;background:#ffffff22;z-index:1600}
+#bar i{display:block;height:100%;width:0;background:#ffd65a}
+</style>
+</head>
+<body>
+<div id="menu">
+  <h1>🎬 생젤다 컷신 미리보기</h1>
+  <p>소리를 켜고 보세요 🔊<br>(실제 수업에서는 선생님 TV와 학생 화면이 같이 재생돼요)</p>
+  <button data-play="pro">▶ 프롤로그 (62초)</button>
+  <button data-play="rev">▶ 왕좌 반전 (44초)</button>
+</div>
+<div id="bar"><i></i></div>
+<script>
+let soundOn = true, actx = null;
+// 생젤다의 전설 — 이야기·지역·퀴즈 데이터 (2학기 학습지 1~14쪽 · 4. 기술과 발명)
+// 퀴즈: {q, a:[정답, 오답, 오답, 오답], e:'해설'} — 보기 순서는 게임이 섞음
+
+const WHO = {
+  honey: {n: '꿀벌 집사 허니', e: '🐝', c: '#ffd84a'},
+  boss:  {n: '', e: '', c: '#c0392b'},
+  zelda: {n: '생젤다 공주', e: '👸', c: '#ff7eb6'},
+  narr:  {n: '', e: '📜', c: '#d9c49a'},
+  king:  {n: '꿀대마왕 허니', e: '🍯', c: '#ff9a3c'},
+  hero:  {n: '용사들', e: '🧡', c: '#ffa94d'}
+};
+
+const cinePlain = text => String(text ?? '').replace(/\[\[(.*?)\]\]/g, '$1');
+
+const PROLOGUE = [
+  {w: 'narr', t: '아주 먼 옛날, 립쌤 교실 서랍 속 [[하이립 왕국]]에는…', img: 'jelly_full'},
+  {w: 'narr', t: '대대로 수업 상품의 자리는 단 하나, [[전설의 생강젤리]]가 지켜 왔어요.', img: 'jelly_full'},
+  {w: 'zelda', f: 'drool', t: '어? 이 젤리 이름이 「생젤」…? 내 이름이 생젤다니까… 이건 내 거네! 냠!', scene: 'scene_find'},
+  {w: 'zelda', t: '……', scene: 'scene_find'},
+  {w: 'zelda', t: '맵다아아아!! 퉤에에에에!!!', fx: 'spit', scene: 'scene1'},
+  {w: 'narr', t: '전설의 생강젤리는 [[7조각]]으로 쪼개져 왕국 곳곳으로 날아갔어요.', scene: 'scene1'},
+  {w: 'narr', t: '그러자 상품 자리를 노리던 간식들이 조각을 하나씩 차지했어요. "이제 다음 수업 상품은 나다!"', scene: 'scene2'},
+  {w: 'zelda', f: 'sorry', t: '용사님들… 생강젤리 조각을 되찾아 주세요… (입가에 젤리 부스러기)', scene: 'scene_ask'},
+  {w: 'honey', t: '안녕하세요, 용사님들! 저는 공주님의 집사 허니예요. 제가 길을 안내해 드릴게요~', scene: 'scene_ask'},
+  {w: 'honey', f: 'cheer', t: '지역 입구는 [[수수께끼 자물쇠]]로 잠겨 있어요. 모둠 친구들이 [[모두 입구에 모여야]] 수수께끼가 보이고, 같이 풀면 다 같이 들어가요. 순서는 마음대로!', scene: 'scene_ask'},
+  {w: 'honey', f: 'shh', t: '수수께끼가 너무 어려우면 저를 불러 주세요! 「🐝 [[허니 찬스]]」로 힌트를 세 번까지 드릴게요~', scene: 'scene_ask'}
+];
+
+// 지역 7곳 (지도 위치 a = 각도(도), 가운데 성 둘레에 둥글게)
+const REGIONS = [
+  {id: 'jelly', name: '말랑 젤리 숲', boss: '곰젤리 삼형제', be: '🐻', a: -90, game: 'soko',
+   ground: ['#9be07a', '#86cf66'], deco: 'jelly', bg: ['#c9f7b0', '#ffd0e6'], topic: '돌 밀기 퍼즐 · 생명 기술 · 식품 저장',
+   intro: [
+     {w: 'honey', f: 'cheer', t: '여기는 말랑 젤리 숲이에요. 용사님들, 조심하세요! 제가 뒤에서 열심히 응원할게요~'},
+     {w: 'boss', t: '우리도 젤리다! 젤리면 다 같은 젤리지! 왜 맨날 생강젤리만 상품이야?!'},
+     {w: 'boss', t: '우리 숲 창고가 엉망이 됐다! 음식 상자를 알맞은 저장 창고로 밀어 넣어 봐라. 오징어는 어디? 잼은 어디? 헷갈리지?'},
+     {w: 'honey', f: 'cheer', t: '상자는 밀 수만 있고 당길 수는 없어요. 막히면 Z로 되돌리기, R로 처음부터! 모둠이 합쳐서 정해진 판 수를 깨면 조각이에요.'}
+   ],
+   win: [
+     {w: 'boss', t: '으앙, 녹는다… 젤리가 녹는다… 상품 되는 꿈은 여기까지인가…'},
+     {w: 'honey', f: 'joy', t: '와아~ 용사님들 정말 대단해요! 생강젤리 조각을 찾았어요! 공주님이 기뻐하시겠어요!'}
+   ],
+   quiz: [
+     {q: '수분 함유량을 낮춰 미생물을 억제하는 저장 기술은? (예: 오징어, 말린 과일)', a: ['건조 기술', '염장 기술', '훈연 기술', '초절임 기술'], e: '물기를 말려서 미생물이 못 살게 해요.'},
+     {q: '소금의 삼투 작용으로 수분을 낮추는 저장 기술은? (예: 젓갈)', a: ['염장 기술', '당장 기술', '건조 기술', '가열 살균 기술'], e: '소금(鹽)에 절이는 것 = 염장!'},
+     {q: '설탕으로 미생물을 억제하는 저장 기술은? (예: 잼, 젤리)', a: ['당장 기술', '염장 기술', '초절임 기술', '저온 저장 기술'], e: '설탕(糖)에 절이는 것 = 당장! 곰젤리가 안 썩는 이유예요.'},
+     {q: '식품에 산(식초)을 넣어 미생물을 억제하는 저장 기술은? (예: 마늘장아찌)', a: ['초절임 기술', '훈연 기술', '당장 기술', '건조 기술'], e: '식초 초(醋) = 초절임!'},
+     {q: '소금에 절인 뒤 연기를 씌워 미생물을 억제하는 기술은? (예: 햄, 소시지)', a: ['훈연 기술', '건조 기술', '저온 저장 기술', '유전자 재조합 기술'], e: '연기(煙)를 씌우니까 훈연!'},
+     {q: '저장 온도를 낮추어 미생물을 억제하는 기술은?', a: ['저온 저장 기술', '가열 살균 기술', '당장 기술', '염장 기술'], e: '냉장고·냉동실이 바로 저온 저장!'},
+     {q: '가열해서 미생물을 죽인 뒤 밀봉해서 보관하는 기술의 대표 사례는?', a: ['통조림', '젓갈', '오징어', '마늘장아찌'], e: '가열 살균 + 밀봉 = 통조림!'},
+     {q: '한 생물의 유전자 일부를 잘라내고 그 자리에 다른 생물의 유용한 유전자를 결합하는 기술은?', a: ['유전자 재조합 기술', '훈연 기술', '바이오 연료 기술', '표준화'], e: '유전자를 잘라 붙여 다시(재) 조합!'},
+     {q: '면역을 얻기 위해 쓰는 항원 물질로, 주로 병원균을 약화시켜 만든 것은?', a: ['백신', '항생제', '비타민', '소독약'], e: '약한 병원균으로 몸에 미리 연습시키는 게 백신이에요.'},
+     {q: '면역이 생긴다는 것은 무엇이 생기는 것일까?', a: ['항체', '병원균', '백신', '미생물'], e: '면역 = 몸 안에 항체가 생기는 것!'},
+     {q: '다음 중 「생명 기술」과 가장 관계있는 것은?', a: ['백신 만들기', '다리 짓기', '자동차 조립', '영상 통화'], e: '생물을 이용하거나 생명을 다루는 기술이에요.'}
+   ]},
+
+  {id: 'cookie', name: '쿠키 공장', boss: '쿠키 공장장', be: '🍪', a: -38.6, game: 'runner',
+   ground: ['#e9c48f', '#d9b07a'], deco: 'cookie', bg: ['#f7deb4', '#c99a5b'], topic: '생젤런 · 기술의 뜻 · 종류 · 시스템',
+   intro: [
+     {w: 'honey', f: 'cheer', t: '쿠키 공장이에요! 어머, 바닥이 컨베이어 벨트라 계속 움직이네요. 그냥 달려야겠어요!'},
+     {w: 'boss', t: '쿠키는 찍어 내면 그만이야! 생강젤리 따위 한 조각 없어져도 아무도 몰라!'},
+     {w: 'boss', t: '내 공장을 달려서 빠져나가 봐라! 스페이스(↑) 점프, 공중에서 한 번 더! ↓는 숙이기!'},
+     {w: 'honey', f: 'cheer', t: '길에 떨어진 생강젤리를 먹으면 1점, O/X 문에서 맞히면 15점! 맞으면 점프해서 위 O문, 틀리면 아래 X문이에요. 모둠 점수 합이 목표에 도달하면 조각을 얻어요!'}
+   ],
+   ox: [
+     {q: '기술은 인간의 필요와 욕구를 위해 자원의 형태를 변화시키는 수단이나 활동이다.', o: true, e: '자원의 형태를 「변화」!'},
+     {q: '비행기와 배는 건설 기술이다.', o: false, e: '옮기는 것 = 수송 기술!'},
+     {q: '인터넷 영상 통화는 정보 통신 기술이다.', o: true, e: '정보를 주고받으니까 정보 통신!'},
+     {q: '다리와 터널을 짓는 것은 제조 기술이다.', o: false, e: '짓는 것 = 건설 기술!'},
+     {q: '백신을 만드는 것은 생명 기술이다.', o: true, e: '생명을 다루는 기술!'},
+     {q: '공장에서 자동차를 조립하는 것은 제조 기술이다.', o: true, e: '만드는 것 = 제조!'},
+     {q: '쿠키를 공장에서 찍어 내는 것은 수송 기술이다.', o: false, e: '만드는 것이니까 제조 기술!'},
+     {q: '기술 시스템은 투입 → 과정 → 산출 순서로 이루어진다.', o: true, e: '넣고 → 가공하고 → 나온다!'},
+     {q: '기술 시스템에서 「산출」은 처음에 넣는 재료를 말한다.', o: false, e: '처음에 넣는 건 투입, 나오는 게 산출!'},
+     {q: '결과를 보고 다시 고치는 것을 되먹임(피드백)이라고 한다.', o: true, e: '되먹임!'},
+     {q: '아파트를 짓는 것은 생명 기술이다.', o: false, e: '짓는 것 = 건설!'},
+     {q: '자동차, 기차, 배는 모두 수송 기술과 관계있다.', o: true, e: '모두 옮기는 기술!'},
+     {q: '기술의 종류에는 생명, 수송, 정보 통신, 제조, 건설 기술이 있다.', o: true, e: '5가지 다 맞아요!'},
+     {q: '생강젤리는 원래 맵다.', o: true, e: '그래서 생젤다 공주가 "퉤!" 했죠.'},
+     {q: '두쫀쿠는 지금도 엄청난 유행 중이다.', o: false, e: '두쫀쿠 대장이 들으면 운다…'}
+   ],
+   win: [
+     {w: 'boss', t: '공장 가동 중지… 이렇게 빠른 녀석들은 처음이다… 쿠키 반죽이 다 식겠군…'},
+     {w: 'honey', f: 'joy', t: '달리기 최고예요! 숨 좀 돌리세요. 다음 조각도 제가 길을 안내해 드릴게요!'}
+   ],
+   quiz: [
+     {q: '기술이란, 인간의 필요와 욕구를 충족하기 위해 자원의 형태를 ○○시키는 수단이나 활동이다. ○○은?', a: ['변화', '저장', '보관', '정지'], e: '자원의 형태를 「변화」시키는 것이 기술!'},
+     {q: '비행기, 자동차, 배처럼 사람이나 물건을 옮기는 기술은?', a: ['수송 기술', '건설 기술', '생명 기술', '제조 기술'], e: '옮기는 것 = 수송!'},
+     {q: '스마트폰 영상 통화, 인터넷처럼 정보를 주고받는 기술은?', a: ['정보 통신 기술', '수송 기술', '제조 기술', '건설 기술'], e: '정보를 주고받는 것 = 정보 통신!'},
+     {q: '다리, 터널, 아파트를 짓는 기술은?', a: ['건설 기술', '제조 기술', '수송 기술', '생명 기술'], e: '짓는 것 = 건설!'},
+     {q: '공장에서 원료를 가공해 쿠키나 자동차 같은 제품을 만드는 기술은?', a: ['제조 기술', '건설 기술', '정보 통신 기술', '수송 기술'], e: '만드는 것 = 제조!'},
+     {q: '품종 개량, 백신, 식품 저장과 관계있는 기술은?', a: ['생명 기술', '건설 기술', '수송 기술', '제조 기술'], e: '생물을 다루는 기술 = 생명 기술!'},
+     {q: '다음 중 기술의 종류가 아닌 것은?', a: ['마법 기술', '생명 기술', '수송 기술', '건설 기술'], e: '마법은… 하이립 왕국에서만 돼요.'},
+     {q: '기술 시스템에서 사람, 재료, 에너지, 정보처럼 처음에 들어가는 것을 무엇이라 할까?', a: ['투입', '산출', '되먹임', '과정'], e: '넣는 것 = 투입!'},
+     {q: '기술 시스템에서 투입된 것을 가공·처리하는 단계는?', a: ['과정', '투입', '산출', '되먹임'], e: '투입 → 과정 → 산출!'},
+     {q: '기술 시스템에서 결과로 나온 제품이나 서비스를 무엇이라 할까?', a: ['산출', '투입', '과정', '재료'], e: '나오는 것 = 산출!'},
+     {q: '산출 결과를 확인해 다시 투입이나 과정을 고치는 것은?', a: ['되먹임', '투입', '산출', '표준화'], e: '결과를 보고 고치는 것 = 되먹임(피드백)!'}
+   ]},
+
+  {id: 'candy', name: '사탕 설산', boss: '막대사탕 장군', be: '🍭', a: 12.9, game: 'sign',
+   ground: ['#f4f8ff', '#dfe9fb'], deco: 'candy', bg: ['#e6f3ff', '#ffd9ec'], topic: '표지판 공방',
+   intro: [
+     {w: 'boss', t: '설산의 표지판이 눈에 묻혔다! 공방에서 새 안전 표지판을 만들어 봐라!'},
+     {w: 'honey', f: 'cheer', t: '위에 뜬 주문을 먼저 읽어요. 바탕판을 골라 프레스로 모양을 찍고, 스티커 선반에서 그림과 그림 색을 골라요.'},
+     {w: 'honey', f: 'cheer', t: '완성하면 출고대에서 맞는 주문을 골라요. 작업 선반에 내려놓으면 친구가 이어서 만들 수 있어요!'}
+   ],
+   win: [
+     {w: 'boss', t: '내가… 부러지다니… 안전 표지판 하나는 제대로 만드는군…'},
+     {w: 'honey', f: 'joy', t: '역시 우리 용사님들! 안전 표지판까지 척척! 이제 설산도 안전하겠어요~'}
+   ],
+   quiz: [
+     {q: '안전이란 위험이 생기거나 사고가 날 염려가 ○○ 편안한 것이다. ○○은?', a: ['없이', '많아', '조금', '가끔'], e: '사고 날 걱정이 없는 상태가 안전!'},
+     {q: '상징적인 그림으로 나타낸 일종의 그림 문자를 무엇이라 할까?', a: ['픽토그램', '도면', '구상도', '바코드'], e: '말이 안 통해도 알아보는 그림 문자 = 픽토그램!'},
+     {q: '편리, 안전, 효율을 위해 물건·단위·규칙 등을 통일한 사회적 약속은?', a: ['표준화', '특허', '발명', '브레인스토밍'], e: '다 같이 맞추는 약속 = 표준(화)!'},
+     {q: '흰 바탕에 빨간 동그라미 테두리와 빨간 사선, 검은 그림. 「~하지 마시오」를 뜻하는 표지는?', a: ['금지 표지', '경고 표지', '지시 표지', '안내 표지'], e: '빨간 사선 = 하지 마!'},
+     {q: '노란 바탕에 검정 세모 테두리, 검은 그림. 「~주의」를 뜻하는 표지는?', a: ['경고 표지', '금지 표지', '지시 표지', '안내 표지'], e: '노란 세모 = 조심해!'},
+     {q: '파란 바탕에 흰 그림. 「보안경을 착용하시오」처럼 해야 할 행동을 알려 주는 표지는?', a: ['지시 표지', '안내 표지', '금지 표지', '경고 표지'], e: '파란색 = ~하시오!'},
+     {q: '녹색 바탕 사각형에 흰 그림. 비상구처럼 정보를 알려 주는 표지는?', a: ['안내 표지', '지시 표지', '경고 표지', '금지 표지'], e: '초록 사각형 = 안내!'},
+     {q: '금지 표지의 바탕색은?', a: ['흰색', '노란색', '파란색', '녹색'], e: '흰 바탕 + 빨간 동그라미와 사선!'},
+     {q: '경고 표지의 바탕색은?', a: ['노란색', '흰색', '파란색', '녹색'], e: '노란 바탕 + 검정 세모!'},
+     {q: '지시 표지의 바탕색은?', a: ['파란색', '녹색', '노란색', '빨간색'], e: '파란 바탕 + 흰 그림!'},
+     {q: '안내 표지의 바탕색은?', a: ['녹색', '파란색', '노란색', '흰색'], e: '녹색 바탕 + 흰 그림!'},
+     {q: '계단에서 발을 헛디뎌 아래로 굴러 떨어졌다. 어떤 안전사고 유형일까?', a: ['떨어짐 사고', '화재 사고', '교통 사고', '감전 사고'], e: '높은 곳에서 아래로 = 떨어짐!'}
+   ]},
+
+  {id: 'choco', name: '초콜릿 늪', boss: '다크초코 남작', be: '🍫', a: 64.3, game: 'drum',
+   ground: ['#8a5a3c', '#7a4c31'], deco: 'choco', bg: ['#c58b62', '#5b3520'], topic: '모둠 협동 · 큐드럼 굴려 보내기',
+   intro: [
+     {w: 'honey', f: 'worry', t: '초콜릿 늪이에요. 물이 다 초콜릿이라 마을 사람들이 마실 물이 없대요…'},
+     {w: 'boss', t: '흥, 카카오 70%… 어른의 맛을 모르는 아이들이 왔군.'},
+     {w: 'boss', t: '저 큐드럼을 늪 건너 마을까지 굴려 보낼 수 있을까? 초콜릿에 빠지면 끝이다!'},
+     {w: 'honey', f: 'cheer', t: '접속한 모둠원 모두 차례로 선을 그어요. 선은 한 번에 최대 4개이고, 다음 도전이나 단계에서도 차례가 이어져요. 내 차례를 기다리는 동안엔 어디에 선을 그을지 말로 도와줘요. 누구든 「굴려!」나 「선 다 지우고 다시」를 누를 수 있어요!'},
+     {w: 'honey', f: 'shh', t: '쉿, 비밀! ⭐ 별은 안 먹어도 통과예요. 그런데… 모든 단계에서 별을 다 모으면 립쌤이 추가 상품을 주신대요~!'}
+   ],
+   win: [
+     {w: 'boss', t: '쓰다… 패배의 맛은 99% 카카오보다 쓰군… 싸고 간단한 기술이 이렇게 강하다니…'},
+     {w: 'honey', f: 'joy', t: '마을 사람들이 정말 고마워해요! 적정기술 최고! 용사님들 덕분에 늪 마을이 웃네요~'}
+   ],
+   quiz: [
+     {q: '지역의 환경, 경제, 사회적 조건을 고려하여 맞춤 기술로 개발된 기술은?', a: ['적정기술', '첨단기술', '유전자 재조합 기술', '표준화'], e: '그 지역에 「적당한, 알맞은」 기술!'},
+     {q: '적정기술 SEM 기법에서 S(Situation)는 무엇을 묻는 걸까?', a: ['어떤 상황에서 사용될까?', '얼마나 쉬울까?', '비용은 얼마나 들까?', '누가 발명했을까?'], e: 'S = 상황(Situation)!'},
+     {q: 'SEM 기법에서 E(Easy)는 무엇을 묻는 걸까?', a: ['어떻게 쉽게 사용할까?', '어떤 상황일까?', '비용은 얼마일까?', '얼마나 멋있을까?'], e: 'E = 쉬움(Easy) — 남녀노소 누구나!'},
+     {q: 'SEM 기법에서 M(Money)은 무엇을 묻는 걸까?', a: ['비용은 얼마나 들까?', '어떤 상황일까?', '얼마나 쉬울까?', '얼마나 빠를까?'], e: 'M = 돈(Money)!'},
+     {q: '물이 담긴 무거운 통을 굴려서 쉽게 운반할 수 있게 만든 적정기술은?', a: ['큐드럼', '라이프스트로', '페트병 전구', '책가방 책상'], e: '도넛 모양 통을 줄로 끌어 굴려요.'},
+     {q: '필터가 내장되어 약 700L의 물을 정수할 수 있는 휴대용 빨대 정수기는?', a: ['라이프스트로', '큐드럼', '페트병 전구', '항아리 냉장고'], e: 'Life(생명) + Straw(빨대)!'},
+     {q: '페트병에 물과 소량의 표백제를 넣어 지붕에 끼우면 전기 없이 방이 밝아진다. 무엇을 이용한 걸까?', a: ['빛의 굴절', '소금의 삼투 작용', '전기 회로', '자석의 힘'], e: '햇빛이 물을 지나며 굴절돼 방 안으로 퍼져요.'},
+     {q: '골판지 한 장으로 가방과 책상으로 변신하는 적정기술은 누구를 위한 걸까?', a: ['책상 없이 바닥에서 수업 듣는 아이들', '우주 비행사', '프로 게이머', '요리사'], e: '책가방으로 변신하는 책상!'},
+     {q: '다음 중 적정기술의 특징으로 알맞지 않은 것은?', a: ['비싸고 복잡할수록 좋다', '그 지역 상황에 맞다', '사용하기 쉽다', '비용이 적게 든다'], e: '적정기술은 싸고 쉽고 그 지역에 맞아야 해요.'},
+     {q: '큐드럼을 SEM으로 분석할 때 「머리에 이고 나르는 것보다 훨씬 쉽게 굴려서 운반」은 어디에 들어갈까?', a: ['E (Easy)', 'S (Situation)', 'M (Money)', '어디에도 안 들어감'], e: '사용하기 쉽다 = E!'}
+   ]},
+
+  {id: 'dujjon', name: '두쫀쿠 사막', boss: '한물간 두쫀쿠 대장', be: '🟢', a: 115.7, game: 'maze',
+   ground: ['#f3dc9a', '#e6c97f'], deco: 'desert', bg: ['#ffe9a8', '#9ccf6a'], topic: 'OX 미로 · 발견·발명 · 아이디어 기법',
+   intro: [
+     {w: 'honey', f: 'cheer', t: '두쫀쿠 사막이에요. 옛날엔 여기 줄이 엄청 길었는데… 지금은 모래바람만 부네요.'},
+     {w: 'boss', t: '나, 나는 아직 유행이다! 다들 줄 서서 사 먹었다고! 겨우 몇 달 전에!'},
+     {w: 'boss', t: '내 유적 미로를 통과해 봐라! 비석의 OX 문제를 틀리면… 아주아주 무서운 방으로 떨어진다!'},
+     {w: 'honey', f: 'worry', t: '방마다 비석을 읽고 O문이나 X문으로! 모둠 모두가 끝까지 가야 조각이에요. 서로 도와줘요! 무서운 방… 무서워요…'}
+   ],
+   win: [
+     {w: 'boss', t: '흑… 유행은 돌고 도는 거야… 언젠가 다시 줄 서는 날이 올 거야…'},
+     {w: 'honey', f: 'joy', t: '두쫀쿠 대장님, 힘내세요! 그리고 용사님들, 배틀 너무 멋졌어요~!'}
+   ],
+   quiz: [
+     {q: '이전에 누구도 알지 못했던 자연의 사실이나 법칙, 원리를 찾아내는 것은?', a: ['발견', '발명', '표준화', '특허'], e: '원래 있던 걸 찾아내면 발견!'},
+     {q: '지금까지 없던 새로운 물건이나 방법을 생각해 내거나 만들어 내는 것은?', a: ['발명', '발견', '저장', '모방'], e: '없던 걸 새로 만들면 발명!'},
+     {q: '머릿속에 폭풍이 몰아치듯 가능한 많은 아이디어를 내는 방법은?', a: ['브레인스토밍', '평가 행렬법', 'PMI 기법', 'ALU 기법'], e: 'Brain(머리) + Storm(폭풍)!'},
+     {q: '브레인스토밍 4원칙이 아닌 것은?', a: ['비판 많이 하기', '자유분방', '질보다 양', '결합·개선'], e: '다른 사람 아이디어는 비판 금지!'},
+     {q: '브레인스토밍 원칙 중 「좋은 아이디어보다 많은 아이디어에 집중」하는 것은?', a: ['질보다 양', '비판 금지', '자유분방', '결합·개선'], e: '일단 많이!'},
+     {q: '침묵을 유지하면서 생각을 종이에 적는 아이디어 방법은?', a: ['브레인라이팅', '브레인스토밍', '결점 제거법', '강제 연결법'], e: 'Writing = 쓰기! 말하지 않고 써요.'},
+     {q: '브레인라이팅 5원칙 = 브레인스토밍 4원칙 + ○○○○', a: ['절대 침묵', '질보다 양', '비판 금지', '자유분방'], e: '말하지 않기(절대 침묵)!'},
+     {q: '대상의 결점을 나열하고, 그 결점을 없애는 아이디어를 생각하는 방법은?', a: ['결점 제거법', '강제 연결법', '평가 행렬법', '브레인라이팅'], e: '결점 나열 → 결점 제거!'},
+     {q: '관계없어 보이는 대상을 억지로 연결시켜 아이디어를 내는 방법은?', a: ['강제 연결법', '결점 제거법', 'PMI 기법', '평가 행렬법'], e: '강제로 연결!'},
+     {q: '아이디어를 기준(창의성, 현실성 등)에 따라 점수로 체계적으로 평가하는 방법은?', a: ['평가 행렬법', '브레인스토밍', '강제 연결법', '스캠퍼'], e: '표(행렬)에 점수를 매겨요. 평가 기준은 바꿀 수 있어요!'},
+     {q: '스캠퍼(SCAMPER)에서 S는?', a: ['대체하기', '결합하기', '제거하기', '재배열하기'], e: 'Substitute = 대체하기!'},
+     {q: '「무겁고 시끄러운 스테인리스 식판 대신 가벼운 실리콘 식판」은 스캠퍼의 무엇일까?', a: ['대체하기 (S)', '결합하기 (C)', '제거하기 (E)', '적용하기 (A)'], e: '재료를 바꿨으니 대체하기!'},
+     {q: '「보온병처럼 국이 식지 않는 보온 국 칸 식판」은 스캠퍼의 무엇일까?', a: ['적용하기 (A)', '대체하기 (S)', '다른 용도 (P)', '재배열하기 (R)'], e: '보온병의 원리를 가져와 적용!'},
+     {q: '「뒤집으면 분식용 칸이 나오는 양면 식판」은 스캠퍼의 무엇일까?', a: ['뒤집기·재배열하기 (R)', '결합하기 (C)', '변형하기 (M)', '제거하기 (E)'], e: 'Rearrange = 뒤집기·재배열!'},
+     {q: 'PMI 기법의 P, M, I는?', a: ['좋은 점, 나쁜 점, 흥미로운 점', '강점, 약점, 독특한 점', '대체, 결합, 적용', '투입, 과정, 산출'], e: 'Plus · Minus · Interesting!'},
+     {q: 'ALU 기법의 A, L, U는?', a: ['강점, 약점, 독특한 점', '좋은 점, 나쁜 점, 흥미로운 점', '자유, 양, 결합', '정면, 평면, 측면'], e: 'Advantage · Limitation · Unique!'},
+     {q: '아이디어를 「모으고 고르는」 수렴적 사고 기법이 아닌 것은?', a: ['브레인스토밍', 'PMI 기법', 'ALU 기법', '평가 행렬법'], e: '브레인스토밍은 아이디어를 넓게 펼치는 확산적 사고!'}
+   ]},
+
+  {id: 'tang', name: '탕후루 탑', boss: '탕후루 기사', be: '🍡', a: 167.1, game: 'tower',
+   ground: ['#ffb3b3', '#f59a9a'], deco: 'tang', bg: ['#ffd6d6', '#d94f4f'], topic: '인내의 탑 — 떨어지면 아래로 쭉!',
+   intro: [
+     {w: 'honey', f: 'worry', t: '탕후루 탑이에요. 꼭대기까지 올라가야 하는데… 발을 헛디디면 아래 발판까지 쭉 미끄러져요.'},
+     {w: 'boss', t: '바삭! 하는 소리… 그게 바로 유행이지. 설탕 코팅이라 아주 미끄러울 거다!'},
+     {w: 'boss', t: '모둠에서 3명이 꼭대기까지 올라오면 조각을 주지. (3명보다 적은 모둠은 모두!) ← → 이동, 스페이스(↑) 점프! 오래 누르면 높이 뛴다!'},
+     {w: 'honey', f: 'cheer', t: '설탕 표창이 날아다녀요! 맞으면 떨어지니 조심! 너무 어려우면 4분 뒤에 제가 꿀 발판을 깔아 드릴게요~'}
+   ],
+   win: [
+     {w: 'boss', t: '내 설탕 갑옷이… 와장창… 이 탑을 끝까지 오르다니, 인내심 하나는 인정한다…'},
+     {w: 'honey', f: 'joy', t: '와~ 꼭대기까지! 떨어져도 포기 안 하는 모습, 정말 감동이에요!'}
+   ],
+   quiz: null
+  },
+
+  {id: 'marsh', name: '마시멜로 구름섬', boss: '마시멜로 마법사', be: '☁️', a: 218.6, game: 'draw',
+   ground: ['#ece4ff', '#ddd0ff'], deco: 'marsh', bg: ['#f3eeff', '#b9a6ff'], topic: '도면편 · 투상법',
+   intro: [
+     {w: 'honey', f: 'cheer', t: '마시멜로 구름섬이에요. 여기 마시멜로들은 정육면체 모양이라 도면 그리기 딱 좋대요!'},
+     {w: 'boss', t: '푹신하게~ 다 덮어 버리겠다~ 도면이고 뭐고 다 뭉개 버리면 그만이지~'},
+     {w: 'boss', t: '내 마시멜로 블록을 맞추고 도면으로 그려 낼 수 있을까~? 한 명이라도 못 그리면 다음으로 못 간다~!'},
+     {w: 'honey', f: 'cheer', t: '먼저 모둠이 같이 입체 퍼즐을 맞춰요(친구 화면이랑 연결돼요)! 다 맞추면 그 모양을 사투상·등각·정투상 도면으로 나눠 그려요. 도면 3개가 모두 완성되면 다음 단계, 2단계까지! 시간 제한은 없어요. 먼저 끝낸 친구는 다른 친구를 도와줘도 돼요~'}
+   ],
+   win: [
+     {w: 'boss', t: '푸슈우… 구워져 버렸다… 도면을 이렇게 정확하게 그리다니…'},
+     {w: 'honey', f: 'joy', t: '선 하나하나 반듯반듯! 용사님들은 설계도 장인이에요~'}
+   ],
+   quiz: [
+     {q: '기술적 문제 해결 과정: 문제 확인 → 아이디어 탐색과 선정 → ○○ → 실행 → 평가. ○○은?', a: ['설계', '발견', '판매', '광고'], e: '고른 아이디어를 구체적으로 나타내는 단계 = 설계!'},
+     {q: '선, 문자, 기호를 사용해 물체의 모양·크기·구조·재료를 정해진 규칙에 따라 나타낸 것은?', a: ['도면', '픽토그램', '스케치', '포스터'], e: '정해진 규칙(약속)으로 그린 그림 = 도면!'},
+     {q: '가장 잘 그린 스케치를 다른 사람이 알아보기 쉽게 입체적으로 나타낸 도면은?', a: ['구상도', '정면도', '평면도', '배면도'], e: '머릿속 구상을 보여 주는 도면!'},
+     {q: '정면을 실제와 같게 그리고, 안쪽을 45°로 비스듬하게 나타내는 투상법은?', a: ['사투상법', '등각투상법', '정투상법', '원근법'], e: '사(斜) = 비스듬하다!'},
+     {q: '서로 120°를 이루는 3개의 축에 높이·너비·안쪽 길이를 옮겨 나타내는 투상법은?', a: ['등각투상법', '사투상법', '정투상법', '제1각법'], e: '세 각이 모두 같다(등각) = 120°씩!'},
+     {q: '등각투상법에서 세 축이 이루는 각도는?', a: ['120°', '45°', '90°', '60°'], e: '360° ÷ 3 = 120°!'},
+     {q: '사투상법에서 안쪽을 그리는 각도는?', a: ['45°', '120°', '90°', '30°'], e: '정면은 그대로, 안쪽은 45°!'},
+     {q: '정면 모양이 중요할 때 쓰기 좋은 투상법은?', a: ['사투상법', '등각투상법', '원근법', '없음'], e: '사투상은 정면을 실제 모양 그대로 그려요.'},
+     {q: '물체를 보는 방향에 따라 평면에 나타내는 투상법은?', a: ['정투상법', '사투상법', '등각투상법', '구상도'], e: '앞, 위, 옆에서 본 모습을 각각!'},
+     {q: '정투상법에서 정면도는 어떤 면으로 정할까?', a: ['물체의 특징이 가장 잘 보이는 면', '가장 작은 면', '아무 면이나', '바닥 면'], e: '특징이 가장 잘 보이는 면 = 정면!'},
+     {q: '정투상도에서 보이지 않는 선(숨은선)은 어떻게 그릴까?', a: ['점선(파선)', '굵은 실선', '빨간 선', '그리지 않는다'], e: '숨은선은 점선으로!'},
+     {q: '물체를 위에서 내려다본 모습을 그린 투상도는?', a: ['평면도', '정면도', '우측면도', '저면도'], e: '위 = 평면도!'},
+     {q: '물체를 오른쪽에서 본 모습을 그린 투상도는?', a: ['우측면도', '좌측면도', '배면도', '평면도'], e: '오른쪽(右) = 우측면도!'},
+     {q: '물체를 뒤에서 본 모습을 그린 투상도는?', a: ['배면도', '저면도', '정면도', '평면도'], e: '등(背) 쪽 = 배면도!'},
+     {q: '물체를 아래에서 올려다본 모습을 그린 투상도는?', a: ['저면도', '평면도', '배면도', '좌측면도'], e: '밑(底) = 저면도!'},
+     {q: '제3각법 배치에서 평면도는 정면도의 어디에 놓일까?', a: ['위', '아래', '왼쪽', '오른쪽'], e: '제3각법: 평면도는 위, 우측면도는 오른쪽!'}
+   ]}
+];
+
+const THRONE = {
+  open: [
+    {w: 'honey', f: 'smile', t: '와아~ 조각을 다 모으셨네요! 이제 왕좌에 올려놓기만 하면 돼요. 제가… 도와드릴게요.'},
+    {w: 'narr', t: '용사들이 조각을 왕좌에 올려놓는 순간—'},
+    {w: 'honey', f: 'smile', t: '풍덩!', fx: 'honey', scene: 'scene3'},
+    {w: 'king', t: '후후후… 고마워요, 용사님들. 조각 모으느라 수고 많았어요.', scene: 'scene3'},
+    {w: 'king', t: '저는 처음부터 이 순간만 기다렸어요. 조각을 하나하나 모으기 귀찮았거든요~ 여러분이 대신 다 모아 줬잖아요?'},
+    {w: 'king', t: '수수께끼 힌트를 친절하게 알려 준 것도… 여러분이 조각을 빨리 모아야 제가 꿀꺽할 수 있으니까요~!'},
+    {w: 'king', t: '그날 생젤다 공주님께 생강젤리를 「[[간식]]」이라고 드린 것도… 바로 저였답니다!', scene: 'scene3'},
+    {w: 'zelda', f: 'shock', t: '어쩐지!!! 그래서 내가 [[범인]]이 된 거였어!!!', scene: 'scene3'},
+    {w: 'king', t: '이제 세상의 모든 간식을 꿀에 푹~ 절여서, 전부 달달한 꿀맛으로 만들어 버릴 거예요! 젤리도, 쿠키도, 사탕도, 초콜릿도… 전부 꿀범벅!!'},
+    {w: 'king', t: '상품의 자리는 이 [[꿀대마왕]]의 것이다!! 우하하하하!'},
+    {w: 'king', t: '지금까지 배운 거 전부 물어보지! 모둠 모두 덤벼라~!'}
+  ],
+  shortNote: {w: 'zelda', f: 'happy', t: '(아, 남은 조각은 내가 침 닦다가 찾았어! 여기!)'},
+  win: [
+    {w: 'king', t: '안 돼… 내 꿀이… 녹는다… 생강이 너무 매워서… 꿀이 버티질 못해…', fx: 'melt', scene: 'scene_melt'},
+    {w: 'narr', t: '꿀이 녹아내리자, 전설의 생강젤리가 다시 하나로 붙으며 환하게 빛났어요!', fx: 'shine', scene: 'scene4'},
+    {w: 'zelda', f: 'happy', t: '용사님들 고마워요! 앞으로는… 내 이름 붙은 거라고 다 먹지 않을게요.', scene: 'scene_thanks'},
+    {w: 'zelda', f: 'drool', t: '……한 조각만 맛볼까? (슬쩍)', scene: 'scene_nope'},
+    {w: 'hero', t: '안 돼!!!', scene: 'scene_nope'},
+    {w: 'narr', t: '이렇게 하이립 왕국에는 다시 평화가 찾아왔답니다.', scene: 'scene_peace'},
+    {w: 'narr', t: '수업 열심히 한 용사들에게 진짜 생강젤리를 드립니다. — 립쌤', img: 'jelly_full', scene: 'scene_gift'}
+  ]
+};
+
+
+
+// 🔐 지역 입구 수수께끼 (방탈출 · 문제적 남자 느낌) — 모둠이 같이 풀어야 입구가 열림. a = 정답(띄어쓰기·대소문자 무시), h = 시간이 지나면 보이는 힌트
+const GATES = {
+  jelly: {t: '곰젤리 저울의 비밀', q: '저울 위에 곰젤리를 두 마리씩 올렸더니…<div class="gtBig">🔴 + 🟢 = 7<br>🟢 + 🟡 = 5<br>🔴 + 🟡 = 6</div>자물쇠 번호는 <b>🔴 🟢 🟡</b> 순서로 세 자리!', a: ['432'],
+    h: ['세 식을 모두 더하면? 곰젤리가 두 마리씩 들어 있어요.', '🔴+🟢+🟡 = 9. 여기서 🟢+🟡(5)를 빼면 🔴가 나와요!'], e: '🔴4 🟢3 🟡2 → 432'},
+  cookie: {t: '쿠키 공장의 이상한 계산', q: '공장 벽에 이런 계산이 적혀 있다…<div class="gtBig">9 + 5 = 2<br>11 + 3 = 2<br>7 + 8 = 3<br>10 + 7 = ?</div>', a: ['5'],
+    h: ['공장 벽에 걸려 있는 둥근 물건을 떠올려 봐요 🕐', '시계는 12가 넘으면 다시 1부터! 10시에서 7시간 뒤는?'], e: '10시 + 7시간 = 5시'},
+  candy: {t: '막대사탕에 새겨진 숫자', q: '막대사탕 다섯 개에 숫자가 하나씩 새겨져 있다.<div class="gtBig">🍭3 · 🍭1 · 🍭14 · 🍭4 · 🍭25</div>이 숫자가 가리키는 <b>영어 단어</b>는?', a: ['CANDY', '캔디'],
+    h: ['A = 1, B = 2, C = 3 …', '3번째 알파벳은 C, 1번째는 A!'], e: '3·1·14·4·25 = C·A·N·D·Y'},
+  choco: {t: '초콜릿 판 쪼개기', q: '가로 6칸, 세로 4칸짜리 초콜릿 판이 있다.<div class="gtBig">🍫 6 × 4 = 24칸</div>한 칸짜리 24조각으로 나누려면 <b>최소 몇 번</b> 쪼개야 할까?<br><small>(한 번에 한 덩어리만 쪼개요. 겹쳐서 쪼개기 금지!)</small>', a: ['23', '23번'],
+    h: ['한 번 쪼갤 때마다 덩어리 수는 몇 개 늘어날까요?', '1덩어리 → 24덩어리. 한 번에 딱 1개씩 늘어나요!'], e: '한 번에 1조각씩 늘어나니 24 − 1 = 23번'},
+  dujjon: {t: '모래 위 발자국 암호', q: '사막 모래에 숫자가 이어서 적혀 있다.<div class="gtBig">1<br>11<br>21<br>1211<br>111221<br>?</div>', a: ['312211'],
+    h: ['앞 줄을 소리 내어 읽어 보세요. 1 → "1이 1개" → 11', '111221 → "1이 3개, 2가 2개, 1이 1개"'], e: '앞 줄을 읽은 대로 적는 수열: 31 22 11'},
+  tang: {t: '탑 문의 전구 자물쇠', q: '문 위에 전구 네 개가 있다. 켜진 전구 💡, 꺼진 전구 ⚫<div class="gtBig">⚫⚫💡💡 = 3<br>⚫💡⚫💡 = 5<br>💡⚫⚫💡 = 9<br>💡💡⚫💡 = ?</div>', a: ['13'],
+    h: ['오른쪽 전구부터 값이 1, 2, 4, 8 이에요.', '켜진 전구의 값만 더해요. 8 + 4 + ? + 1'], e: '8 + 4 + 1 = 13 (2진법!)'},
+  marsh: {t: '초콜릿 바른 마시멜로', q: '정육면체 마시멜로 27개를 3 × 3 × 3으로 쌓아 큰 정육면체를 만들고, 겉면에 초콜릿을 발랐다.<div class="gtBig">☁️ 3 × 3 × 3</div>초콜릿이 <b>딱 두 면만</b> 묻은 마시멜로는 몇 개?', a: ['12', '12개'],
+    h: ['두 면이 묻으려면 모서리에 있어야 해요. (꼭짓점은 세 면!)', '정육면체의 모서리는 12개, 모서리마다 가운데 마시멜로가 1개씩'], e: '모서리 12개 × 1개 = 12개'}
+};
+
+// 🤪 넌센스 · 🧠 두뇌 · 🔐 방탈출 문제 (임시 — 지역 문제 사이에 가끔 섞여 나옴, 맞히면 똑같이 💥1)
+const FUN = [
+  {k: '🤪 넌센스', q: '세상에서 가장 뜨거운 과일은?', a: ['천도복숭아', '수박', '망고', '귤'], e: '천 도(度)! 엄청 뜨겁죠?'},
+  {k: '🤪 넌센스', q: '세상에서 가장 가난한 왕은?', a: ['최저임금', '세종대왕', '광개토대왕', '꿀대마왕'], e: '최저 임금(王)…'},
+  {k: '🤪 넌센스', q: '왕이 넘어지면?', a: ['킹콩', '킹크랩', '왕만두', '왕눈이'], e: '킹(King)이 콩!'},
+  {k: '🤪 넌센스', q: '소가 웃으면?', a: ['우하하', '음매하하', '소소소', '소름'], e: '우(牛)하하!'},
+  {k: '🤪 넌센스', q: '세상에서 가장 빠른 닭은?', a: ['후다닥', '치킨', '꼬꼬댁', '닭강정'], e: '후다닥!'},
+  {k: '🤪 넌센스', q: '바나나가 웃으면?', a: ['바나나킥', '바나나우유', '바나나껍질', '바나나보트'], e: '킥킥!'},
+  {k: '🤪 넌센스', q: '진짜 「문제」투성이인 것은?', a: ['시험지', '교과서', '공책', '필통'], e: '시험지는 처음부터 끝까지 문제!'},
+  {k: '🤪 넌센스', q: '아몬드가 죽으면?', a: ['다이아몬드', '땅콩', '호두', '아몬드우유'], e: '다이(die) 아몬드!'},
+  {k: '🤪 넌센스', q: '세상에서 가장 착한 사자는?', a: ['자원봉사자', '사자왕', '흰 사자', '아기 사자'], e: '자원봉사「자」!'},
+  {k: '🤪 넌센스', q: '왕이 궁에 들어가기 싫을 때 하는 말은?', a: ['궁시렁궁시렁', '왕왕', '싫어요', '궁금해'], e: '궁(宮) 싫어~ 궁시렁!'},
+  {k: '🤪 넌센스', q: '오리가 얼면?', a: ['언덕', '오리털', '얼음오리', '냉동오리'], e: '언 덕(duck)!'},
+  {k: '🤪 넌센스', q: '세상에서 가장 쉬운 숫자는?', a: ['190000', '1', '0', '100'], e: '십구만 = 쉽구만!'},
+  {k: '🤪 넌센스', q: '개가 사람을 가르치면?', a: ['개인지도', '개훈련', '멍멍교실', '개학'], e: '개인 지도!'},
+  {k: '🤪 넌센스', q: '깨가 죽으면?', a: ['주근깨', '참깨', '들깨', '깨소금'], e: '죽은 깨 = 주근깨!'},
+  {k: '🧠 두뇌 퀴즈', q: '1, 1, 2, 3, 5, 8, ? 다음에 올 수는?', a: ['13', '11', '12', '16'], e: '앞의 두 수를 더해요. 5 + 8 = 13'},
+  {k: '🧠 두뇌 퀴즈', q: '2, 6, 12, 20, 30, ? 다음에 올 수는?', a: ['42', '40', '36', '44'], e: '1×2, 2×3, 3×4, 4×5, 5×6, 6×7 = 42'},
+  {k: '🧠 두뇌 퀴즈', q: '1 = 5, 2 = 10, 3 = 15, 4 = 20 이라면 5 = ?', a: ['1', '25', '30', '0'], e: '처음에 1 = 5 라고 했으니 5 = 1!'},
+  {k: '🧠 두뇌 퀴즈', q: '8 → 2, 0 → 1, 6 → 1, 1 → 0 이라면 88 → ?', a: ['4', '2', '16', '8'], e: '숫자 속 동그란 구멍 개수! 8에는 2개, 88에는 4개'},
+  {k: '🧠 두뇌 퀴즈', q: '2 + 3 = 10, 7 + 2 = 63, 6 + 5 = 66 이라면 8 + 4 = ?', a: ['96', '12', '32', '84'], e: '앞 수 × (두 수의 합): 8 × 12 = 96'},
+  {k: '🧠 두뇌 퀴즈', q: '오늘이 수요일이면 100일 뒤는 무슨 요일?', a: ['금요일', '수요일', '목요일', '토요일'], e: '100 ÷ 7 = 14주 하고 2일 남음 → 수요일 + 2일 = 금요일'},
+  {k: '🧠 두뇌 퀴즈', q: '달팽이가 10m 우물을 낮에 3m 올라가고 밤에 2m 미끄러진다. 며칠째에 탈출할까?', a: ['8일째', '10일째', '7일째', '9일째'], e: '7일 밤까지 7m, 8일째 낮에 3m 올라가면 10m 탈출!'},
+  {k: '🧠 두뇌 퀴즈', q: '1층에서 3층까지 걸어서 30초. 같은 빠르기로 1층에서 6층까지는?', a: ['75초', '60초', '90초', '45초'], e: '1→3층은 계단 2번(15초씩), 1→6층은 계단 5번 = 75초'},
+  {k: '🧠 두뇌 퀴즈', q: '3명이 3분 동안 젤리 3개를 먹는다. 100명이 젤리 100개를 먹는 데 걸리는 시간은?', a: ['3분', '100분', '33분', '1분'], e: '한 사람이 3분에 1개! 100명이 동시에 먹으면 3분'},
+  {k: '🧠 두뇌 퀴즈', q: 'A, C, F, J, O, ? 다음에 올 알파벳은?', a: ['U', 'T', 'V', 'S'], e: '2칸, 3칸, 4칸, 5칸, 6칸씩 뒤로 → O 다음 6칸 = U'},
+  {k: '🧠 두뇌 퀴즈', q: '🍎 = 3, 🍎 + 🍌 = 8, 🍌 + 🍇 = 9 일 때 🍇 = ?', a: ['4', '5', '6', '3'], e: '🍌 = 5, 그래서 🍇 = 9 - 5 = 4'},
+  {k: '🧠 두뇌 퀴즈', q: '다음 중 거꾸로 읽어도 똑같은 말은?', a: ['기러기', '생강젤리', '마시멜로', '탕후루'], e: '기-러-기!'},
+  {k: '🔐 방탈출', q: '금고 쪽지: 「비밀번호 = 생강젤리 글자 수 × 조각 수」 비밀번호는?', a: ['28', '21', '35', '47'], e: '생강젤리 4글자 × 7조각 = 28'},
+  {k: '🔐 방탈출', q: '거울에 비친 시계가 3시를 가리킨다. 진짜 시각은?', a: ['9시', '3시', '6시', '12시'], e: '거울은 좌우가 바뀌어요. 3시 ↔ 9시'},
+  {k: '🔐 방탈출', q: '암호 쪽지: 「IPOFZ」 — 힌트: 모든 글자를 알파벳 한 칸 앞으로!', a: ['HONEY', 'JELLY', 'CANDY', 'CHOCO'], e: 'I→H, P→O, O→N, F→E, Z→Y = HONEY'},
+  {k: '🔐 방탈출', q: '휴대폰 자판(2=ABC, 3=DEF, 4=GHI, 5=JKL, 6=MNO, 9=WXYZ)으로 「4-6-6-3-9」는?', a: ['HONEY', 'JELLY', 'CANDY', 'MAGIC'], e: 'H(4) O(6) N(6) E(3) Y(9) = HONEY'},
+  {k: '🔐 방탈출', q: '벽에 「요세주 를리젤강생」이라고 쓰여 있다. 무슨 뜻일까?', a: ['생강젤리를 주세요', '생강젤리를 버려요', '꿀을 주세요', '문을 여세요'], e: '거꾸로 읽으면 「생강젤리를 주세요」'},
+  {k: '🔐 방탈출', q: '탈출 문이 3개! ① 3년 굶은 사자 ② 활활 타는 불바다 ③ 상어가 가득한 바다. 어디로 나갈까?', a: ['①번 문', '②번 문', '③번 문', '못 나간다'], e: '3년 굶은 사자는… 이미 살아 있을 수 없어요'},
+  {k: '🔐 방탈출', q: '방향 자물쇠 「↑ → ↓ ←」를 모두 시계 방향으로 90° 돌리면?', a: ['→ ↓ ← ↑', '← ↑ → ↓', '↓ ← ↑ →', '↑ → ↓ ←'], e: '↑는 →로, →는 ↓로, ↓는 ←로, ←는 ↑로'},
+  {k: '🎲 찍기', q: '당신의 운을 테스트합니다!!! 찍어 보세요ㅋㅋㅋㅋㅋ', a: ['이거!', '아니 이거!', '저거!', '음… 이거?'], luck: true, e: '정답은 매번 바뀌어요. 운도 실력! ㅋㅋ'},
+  {k: '🔐 방탈출', q: '자물쇠 힌트: 「세 자리 수. 백의 자리는 1, 각 자리 숫자를 모두 더하면 10, 일의 자리는 십의 자리의 2배」', a: ['136', '127', '145', '163'], e: '1 + 3 + 6 = 10, 6은 3의 2배 → 136'}
+];
+
+// 👑 마지막 결전 고정 문제 20개 (2026-11-22 사용자가 고른 순서) — 모든 모둠이 1번부터 차례로, 20개를 다 쓰면 다시 1번
+// [지역, 번호(1부터)] 또는 ['fun', 문제 글 앞부분] 또는 문제 객체
+const RAID_PICKS = [
+  ['choco', 1], ['jelly', 3], ['fun', '당신의 운을'], ['marsh', 4],
+  {k: '🧠 상식', q: '피카츄의 포켓몬 도감 번호는?', a: ['25번', '5번', '15번', '35번'], e: '전국 도감 No.025 피카츄!'},
+  ['candy', 3], ['fun', '1층에서 3층까지'], ['choco', 7], ['jelly', 8], ['marsh', 11], ['fun', '달팽이가 10m'],
+  ['dujjon', 12], ['candy', 5], ['cookie', 8], ['marsh', 6], ['candy', 4],
+  ['choco', 6], ['marsh', 1], ['dujjon', 15], ['fun', '아몬드가 죽으면']
+];
+function raidFixedQuiz(){
+  return RAID_PICKS.map(x => {
+    if(!Array.isArray(x)) return x;
+    if(x[0] === 'fun') return FUN.find(q => q.q.startsWith(x[1]));
+    return REGIONS.find(r => r.id === x[0]).quiz[x[1] - 1];
+  });
+}
+
+// 마무리 퀴즈(탕후루 탑 임시·대마왕): 모든 지역 문제를 섞어서
+function allQuiz(){ return REGIONS.filter(r => r.quiz).flatMap(r => r.quiz); }
+
+
+/* =====================================================================
+   🎬 컷신 2.0 — 모션그래픽 엔진 (접두어 cx)
+   - 시간표(스펙)만 있으면 어느 순간 t(초)든 똑같은 화면을 그림 → 반 전체 동기화·되감기 OK
+   - 그림은 DOM transform/opacity만, 반짝이는 캔버스 하나(미리 만든 빛 스프라이트), 매 프레임 filter·shadowBlur 없음
+   - 음악·효과음·목소리(블립)는 Web Audio 합성, 박자표(bpm)에 맞춰 시간표와 같은 시계로 예약
+   ===================================================================== */
+const CX_W = 1280, CX_H = 720;
+const cxClamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const cxEase = {
+  lin: t => t,
+  out: t => 1 - (1 - t) ** 3,
+  in: t => t * t * t,
+  io: t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2,
+  back: t => { const c = 1.9; return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2; },
+  pop: t => { const c = 3.2; return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2; },
+  el: t => t === 0 || t === 1 ? t : 2 ** (-10 * t) * Math.sin((t * 10 - .75) * 2.094) + 1,
+  step: t => t < 1 ? 0 : 1
+};
+// 키프레임: 숫자 하나 또는 [[시각, 값, 이징], ...]
+function cxKv(k, t){
+  if(!Array.isArray(k)) return k;
+  if(t <= k[0][0]) return k[0][1];
+  for(let i = 1; i < k.length; i++){
+    if(t < k[i][0]){
+      const [t0, v0] = k[i - 1], [t1, v1, e] = k[i];
+      return v0 + (v1 - v0) * (cxEase[e || 'io'])((t - t0) / (t1 - t0));
+    }
+  }
+  return k[k.length - 1][1];
+}
+// 씨앗 고정 난수 (되감아도 같은 모양)
+const cxRnd = s => { s = Math.imul(s ^ 0x9e3779b9, 0x85ebca6b); s ^= s >>> 13; s = Math.imul(s, 0xc2b2ae35); s ^= s >>> 16; return (s >>> 0) / 4294967296; };
+const cxNoise = (x, s = 0) => { const i = Math.floor(x), f = x - i, a = cxRnd(i * 31 + s), b = cxRnd(i * 31 + 31 + s); return (a + (b - a) * (f * f * (3 - 2 * f))) * 2 - 1; };
+
+/* ---------------- 소리 ---------------- */
+const CX_NOTE = {C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11};
+function cxHz(n){
+  if(typeof n === 'number') return n;
+  const m = /^([A-G])([#b]?)(-?\d)$/.exec(n);
+  if(!m) return 0;
+  const semi = CX_NOTE[m[1]] + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0) + (+m[3] + 1) * 12;
+  return 440 * 2 ** ((semi - 69) / 12);
+}
+const CX_CHORD = {'': [0, 4, 7], m: [0, 3, 7], 7: [0, 4, 7, 10], m7: [0, 3, 7, 10], maj7: [0, 4, 7, 11], sus: [0, 5, 7], dim: [0, 3, 6], aug: [0, 4, 8], add9: [0, 4, 7, 14]};
+function cxChordHz(name, oct = 4){
+  const m = /^([A-G][#b]?)(.*)$/.exec(name);
+  const root = cxHz(m[1] + oct);
+  return (CX_CHORD[m[2]] || CX_CHORD['']).map(s => root * 2 ** (s / 12));
+}
+const CXA = {ctx: null, bus: null, noise: null, pulse: null, pulse12: null};
+function cxAudio(){
+  try{
+    if(typeof actx !== 'undefined'){ actx = actx || new (window.AudioContext || window.webkitAudioContext)(); CXA.ctx = actx; }
+    else CXA.ctx = CXA.ctx || new (window.AudioContext || window.webkitAudioContext)();
+    if(CXA.ctx.state === 'suspended') CXA.ctx.resume();
+    const c = CXA.ctx;
+    if(!CXA.noise){
+      const b = c.createBuffer(1, c.sampleRate * 1.5, c.sampleRate), d = b.getChannelData(0);
+      for(let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      CXA.noise = b;
+      const wave = duty => { const n = 32, re = new Float32Array(n), im = new Float32Array(n); for(let k = 1; k < n; k++) im[k] = 2 / (k * Math.PI) * Math.sin(k * Math.PI * duty); return c.createPeriodicWave(re, im); };
+      CXA.pulse = wave(.25); CXA.pulse12 = wave(.125);
+    }
+    return c;
+  }catch(e){ return null; }
+}
+function cxNewBus(){
+  const c = cxAudio(); if(!c) return null;
+  if(CXA.bus){ const old = CXA.bus; try{ old.gain.setTargetAtTime(0, c.currentTime, .02); setTimeout(() => old.disconnect(), 300); }catch(e){} }
+  CXA.bus = c.createGain(); CXA.bus.gain.value = 1;
+  const comp = c.createDynamicsCompressor(); comp.threshold.value = -20; comp.ratio.value = 12; comp.attack.value = .003; comp.release.value = .2;
+  const out = c.createGain(); out.gain.value = .72;
+  CXA.bus.connect(comp); comp.connect(out); out.connect(c.destination);
+  CXA.mus = c.createGain(); CXA.mus.connect(CXA.bus);
+  CXA.sfx = c.createGain(); CXA.sfx.connect(CXA.bus);
+  return CXA.bus;
+}
+function cxEnv(g, t, a, peak, d, sus, rel, end){
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(peak, t + a);
+  g.gain.setTargetAtTime(peak * sus, t + a, d);
+  g.gain.setTargetAtTime(0.0001, end, rel);
+}
+function cxOsc(type, f, t, end, out, vol, opt = {}){
+  const c = CXA.ctx, o = c.createOscillator(), g = c.createGain();
+  if(type === 'pulse') o.setPeriodicWave(CXA.pulse); else if(type === 'pulse12') o.setPeriodicWave(CXA.pulse12); else o.type = type;
+  o.frequency.setValueAtTime(f, t);
+  if(opt.to) o.frequency.exponentialRampToValueAtTime(opt.to, t + (opt.slide || (end - t)));
+  if(opt.detune) o.detune.value = opt.detune;
+  if(opt.vib){ const l = c.createOscillator(), lg = c.createGain(); l.frequency.value = 5.5; lg.gain.value = f * .012; l.connect(lg); lg.connect(o.frequency); l.start(t + .12); l.stop(end + .3); }
+  cxEnv(g, t, opt.a ?? .006, vol, opt.d ?? .08, opt.s ?? .55, opt.r ?? .04, end);
+  let node = o;
+  if(opt.lp){ const f2 = c.createBiquadFilter(); f2.type = 'lowpass'; f2.frequency.setValueAtTime(opt.lp, t); if(opt.lpTo) f2.frequency.exponentialRampToValueAtTime(opt.lpTo, t + (opt.lpT || .3)); f2.Q.value = opt.q || 1; o.connect(f2); node = f2; }
+  node.connect(g); g.connect(out);
+  o.start(t); o.stop(end + .5);
+}
+function cxNoiseHit(t, dur, out, vol, type = 'highpass', freq = 6000, opt = {}){
+  const c = CXA.ctx, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+  s.buffer = CXA.noise; s.loop = true;
+  f.type = type; f.frequency.setValueAtTime(freq, t); f.Q.value = opt.q || .8;
+  if(opt.to) f.frequency.exponentialRampToValueAtTime(opt.to, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + (opt.a || .003)); g.gain.exponentialRampToValueAtTime(.0008, t + dur);
+  s.connect(f); f.connect(g); g.connect(out); s.start(t, Math.random()); s.stop(t + dur + .05);
+}
+// 악기·효과음 (모두 오리지널 합성음)
+const CXI = {
+  lead: (t, d, f, v = .1) => cxOsc('pulse', f, t, t + d, CXA.mus, v, {vib: d > .3, s: .7}),
+  lead2: (t, d, f, v = .07) => cxOsc('pulse12', f, t, t + d, CXA.mus, v, {s: .5, d: .05}),
+  bass: (t, d, f, v = .2) => cxOsc('triangle', f, t, t + d * .92, CXA.mus, v, {s: .8}),
+  pluck: (t, d, f, v = .09) => cxOsc('pulse', f, t, t + .09, CXA.mus, v, {d: .03, s: .2}),
+  bell: (t, d, f, v = .08) => { cxOsc('sine', f, t, t + .02, CXA.mus, v, {d: .35, s: .001, r: .3}); cxOsc('sine', f * 2.76, t, t + .02, CXA.mus, v * .35, {d: .12, s: .001, r: .1}); },
+  celesta: (t, d, f, v = .08) => { cxOsc('sine', f, t, t + .02, CXA.mus, v, {d: .25, s: .001, r: .25}); cxOsc('sine', f * 4, t, t + .02, CXA.mus, v * .25, {d: .06, s: .001, r: .05}); },
+  pad: (t, d, f, v = .03) => { cxOsc('sawtooth', f, t, t + d, CXA.mus, v, {a: .25, s: 1, r: .3, lp: 1400, detune: -7}); cxOsc('sawtooth', f, t, t + d, CXA.mus, v, {a: .25, s: 1, r: .3, lp: 1400, detune: 7}); },
+  brass: (t, d, f, v = .05) => [-9, 0, 9].forEach(dt => cxOsc('sawtooth', f, t, t + d, CXA.mus, v, {a: .02, d: .15, s: .6, lp: 3800, lpTo: 1100, lpT: .35, detune: dt})),
+  organ: (t, d, f, v = .035) => { cxOsc('square', f, t, t + d, CXA.mus, v, {a: .02, s: .9, lp: 2200}); cxOsc('square', f * 2, t, t + d, CXA.mus, v * .5, {a: .02, s: .9, lp: 2600}); cxOsc('sine', f / 2, t, t + d, CXA.mus, v * 1.4, {a: .02, s: .9}); },
+  kick: t => { cxOsc('sine', 150, t, t + .05, CXA.mus, .55, {to: 42, slide: .13, d: .1, s: .01, r: .06}); },
+  snare: t => { cxNoiseHit(t, .16, CXA.mus, .22, 'bandpass', 1900); cxOsc('triangle', 190, t, t + .03, CXA.mus, .12, {to: 120, slide: .07, d: .04, s: .01}); },
+  hat: t => cxNoiseHit(t, .045, CXA.mus, .06, 'highpass', 7500),
+  ohat: t => cxNoiseHit(t, .22, CXA.mus, .06, 'highpass', 6500),
+  tom: (t, d, f = 110) => cxOsc('sine', f * 1.8, t, t + .05, CXA.mus, .4, {to: f, slide: .2, d: .12, s: .01, r: .1}),
+  crash: (t, d, f, v = .2) => cxNoiseHit(t, 1.6, CXA.mus, v, 'highpass', 4200),
+  // 오케스트라 히트: 브라스 화음 + 노이즈 + 큰북
+  hit: (t, d, chord = 'C', v = .032) => { cxChordHz(chord, 4).concat(cxChordHz(chord, 3)).forEach(f => [-10, 10].forEach(dt => cxOsc('sawtooth', f, t, t + .22, CXA.mus, v, {a: .004, d: .08, s: .3, r: .12, lp: 5200, lpTo: 900, lpT: .3, detune: dt}))); cxNoiseHit(t, .35, CXA.mus, .12, 'bandpass', 2400); CXI.kick(t); },
+  // 효과음
+  whoosh: (t, d = .35, up = 1) => cxNoiseHit(t, d, CXA.sfx, .2, 'bandpass', up ? 400 : 3000, {to: up ? 3500 : 300, q: 2, a: d * .6}),
+  ting: (t, d, f = 1568) => { cxOsc('sine', f, t, t + .01, CXA.sfx, .12, {d: .3, s: .001, r: .3}); cxOsc('sine', f * 3, t, t + .01, CXA.sfx, .04, {d: .08, s: .001}); },
+  pop: t => cxOsc('sine', 380, t, t + .06, CXA.sfx, .25, {to: 1200, slide: .06, d: .05, s: .01}),
+  tick: t => cxOsc('square', 1800, t, t + .015, CXA.sfx, .06, {d: .01, s: .01}),
+  whistle: (t, d) => cxOsc('sine', 600, t, t + d, CXA.sfx, .07, {to: 2600, slide: d, a: .1, s: 1, vib: true}),
+  boom: t => { cxNoiseHit(t, 1.1, CXA.sfx, .45, 'lowpass', 900, {to: 80}); cxOsc('sine', 90, t, t + .3, CXA.sfx, .5, {to: 35, slide: .6, s: .5, r: .3}); },
+  spit: t => { cxNoiseHit(t, .28, CXA.sfx, .35, 'bandpass', 1200, {to: 4000, q: 1.5}); cxOsc('square', 300, t, t + .12, CXA.sfx, .07, {to: 90, slide: .12}); },
+  sizzle: (t, d) => cxNoiseHit(t, d, CXA.sfx, .12, 'highpass', 3000, {a: .05}),
+  scratch: t => { cxNoiseHit(t, .22, CXA.sfx, .4, 'bandpass', 600, {to: 3400, q: 3}); cxNoiseHit(t + .2, .25, CXA.sfx, .35, 'bandpass', 3400, {to: 400, q: 3}); cxOsc('sawtooth', 300, t, t + .45, CXA.sfx, .08, {to: 60, slide: .45, lp: 1500}); },
+  splash: t => { cxNoiseHit(t, .6, CXA.sfx, .4, 'lowpass', 2200, {to: 300}); cxOsc('sine', 260, t, t + .2, CXA.sfx, .3, {to: 70, slide: .25}); },
+  thunder: t => { cxNoiseHit(t, .08, CXA.sfx, .6, 'highpass', 2000); cxNoiseHit(t + .02, 1.8, CXA.sfx, .5, 'lowpass', 600, {to: 60}); cxOsc('sine', 70, t, t + .6, CXA.sfx, .45, {to: 30, slide: 1}); },
+  shing: t => { cxOsc('sawtooth', 2400, t, t + .02, CXA.sfx, .07, {to: 5200, slide: .2, d: .2, s: .01, r: .2, lp: 7000}); cxNoiseHit(t, .4, CXA.sfx, .1, 'highpass', 8000); },
+  siren: (t, d) => { for(let k = 0; k * .27 < d; k++) cxOsc('square', k % 2 ? 660 : 880, t + k * .27, t + k * .27 + .25, CXA.sfx, .045, {s: .9, lp: 3000}); },
+  stamp: t => { cxOsc('sine', 120, t, t + .1, CXA.sfx, .6, {to: 50, slide: .15}); cxNoiseHit(t, .12, CXA.sfx, .4, 'bandpass', 1500); },
+  sparkle: (t, d = .5) => { for(let k = 0; k < 6; k++) cxOsc('sine', 1800 + k * 420, t + k * d / 6, t + k * d / 6 + .01, CXA.sfx, .05, {d: .12, s: .001}); },
+  rumble: (t, d) => cxNoiseHit(t, d, CXA.sfx, .25, 'lowpass', 160, {a: d * .7}),
+  // 목소리 블립 (동물의 숲·언더테일식, 음절마다 짧은 소리)
+  voice: (t, d, who = 'honey', k = 0) => {
+    const V = {zelda: ['triangle', 620, .1], honey: ['sine', 760, .13], orb: ['sine', 1300, .1], king: ['square', 150, .06], boss: ['square', 260, .05], hero: ['triangle', 400, .1]}[who] || ['triangle', 500, .08];
+    const f = V[1] * (1 + (cxRnd(k * 7 + 3) - .5) * .35);
+    cxOsc(V[0], f, t, t + .05, CXA.sfx, V[2], {to: f * (cxRnd(k) > .5 ? 1.15 : .88), slide: .05, d: .03, s: .4, r: .02, lp: who === 'king' ? 900 : 0});
+  }
+};
+
+// 곡 만들기: 한 마디 = steps칸, 칸마다 음표('.' 늘이기, '-' 쉼)
+function cxSong(ev, {at, bpm, bars, tracks}){
+  const beat = 60 / bpm, bar = beat * 4;
+  for(const tr of tracks){
+    const step = bar / (tr.steps || 8);
+    if(tr.notes){
+      const toks = tr.notes.replace(/\|/g, ' ').trim().split(/\s+/);
+      toks.forEach((n, i) => {
+        if(n === '.' || n === '-') return;
+        let len = 1; while(toks[i + len] === '.') len++;
+        const t0 = at + i * step + (tr.offset || 0) * bar;
+        if(t0 >= at + bars * bar) return;
+        const notes = n.split('+');
+        notes.forEach(x => ev.push({t: t0, i: tr.inst, d: len * step, f: /^[A-G]/.test(x) ? (tr.chord ? x : cxHz(x)) : x, v: tr.vol}));
+      });
+    }
+    if(tr.chords){   // 마디마다 화음 → 패드/아르페지오
+      const ch = tr.chords.trim().split(/\s+/);
+      ch.forEach((c, b) => {
+        if(c === '-') return;
+        const fs = cxChordHz(c, tr.oct || 3), t0 = at + b * bar;
+        if(tr.arp){ for(let s = 0; s < (tr.steps || 8); s++){ const a = tr.arp[s % tr.arp.length]; if(a >= 0) ev.push({t: t0 + s * step, i: tr.inst, d: step, f: fs[a % fs.length] * (a >= fs.length ? 2 : 1), v: tr.vol}); } }
+        else fs.forEach(f => ev.push({t: t0, i: tr.inst, d: bar * (tr.len || 1), f, v: tr.vol}));
+      });
+    }
+    if(tr.drums){   // {k:'x---x---...', s:..., h:...} 한 마디 패턴(steps칸), 마디 수만큼 반복
+      for(let b = 0; b < bars; b++){
+        for(const [inst, pat0] of Object.entries(tr.drums)){
+          const pats = pat0.split('|'), pat = pats[b % pats.length];
+          for(let s = 0; s < pat.length; s++) if(pat[s] === 'x') ev.push({t: at + b * bar + s * (bar / pat.length), i: {k: 'kick', s: 'snare', h: 'hat', o: 'ohat', c: 'crash', t: 'tom'}[inst]});
+        }
+      }
+    }
+  }
+}
+
+/* ---------------- 화면 ---------------- */
+let cxPlaying = null;
+function cxMakeSprite(color, size = 64, core = .18){
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  gr.addColorStop(0, '#fff'); gr.addColorStop(core, color); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, size, size); return c;
+}
+function cxStarSprite(color){
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  g.translate(32, 32); g.fillStyle = color;
+  g.beginPath(); for(let i = 0; i < 8; i++){ const r = i % 2 ? 6 : 30, a = i * Math.PI / 4; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.fill();
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(0, 0, 5, 0, 7); g.fill(); return c;
+}
+let CX_SPR = null;
+function cxSprites(){
+  if(CX_SPR) return CX_SPR;
+  CX_SPR = {gold: cxMakeSprite('#ffc94a'), white: cxMakeSprite('#fff8e0', 64, .4), red: cxMakeSprite('#ff2747', 64, .25), fire: cxMakeSprite('#ff7a1a', 64, .3),
+    honey: cxMakeSprite('#f2a516', 64, .5), pink: cxMakeSprite('#ff8fd0'), blue: cxMakeSprite('#7fd8ff'), star: cxStarSprite('#ffe27a'), starW: cxStarSprite('#ffffff')};
+  return CX_SPR;
+}
+// 속도선 그림 (한 번만)
+let CX_SPEED = null;
+function cxSpeedLines(){
+  if(CX_SPEED) return CX_SPEED;
+  const c = document.createElement('canvas'); c.width = 1280; c.height = 720; const g = c.getContext('2d');
+  g.translate(640, 360); g.fillStyle = '#fff';
+  for(let i = 0; i < 90; i++){ const a = cxRnd(i) * Math.PI * 2, r0 = 260 + cxRnd(i + 99) * 160, w = .004 + cxRnd(i + 7) * .01;
+    g.beginPath(); g.moveTo(Math.cos(a - w) * 900, Math.sin(a - w) * 900); g.lineTo(Math.cos(a) * r0, Math.sin(a) * r0); g.lineTo(Math.cos(a + w) * 900, Math.sin(a + w) * 900); g.fill(); }
+  CX_SPEED = c.toDataURL(); return CX_SPEED;
+}
+// 빛줄기 그림 (한 번만, 가운데서 멀어질수록 흐려짐)
+const CX_RAYS = {};
+function cxRaysImg(col){
+  if(CX_RAYS[col]) return CX_RAYS[col];
+  const c = document.createElement('canvas'); c.width = c.height = 720; const g = c.getContext('2d');
+  g.translate(360, 360);
+  for(let i = 0; i < 18; i++){ g.fillStyle = col + (i % 2 ? '.28)' : '.5)'); g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 360, i * Math.PI / 9, i * Math.PI / 9 + Math.PI / 22); g.fill(); }
+  g.globalCompositeOperation = 'destination-in';
+  const gr = g.createRadialGradient(0, 0, 20, 0, 0, 360); gr.addColorStop(0, '#000'); gr.addColorStop(.55, 'rgba(0,0,0,.6)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(-360, -360, 720, 720);
+  return CX_RAYS[col] = c.toDataURL();
+}
+const cxSrc = n => (typeof imgSrc === 'function' ? imgSrc(n) : 'img/' + n + (/^(scene|cine_(?!jelly)|bg_)/.test(n) ? '.jpg' : '.png'));
+
+// 한 요소 만들기
+function cxBuildEl(sp){
+  let el;
+  if(sp.k === 'img'){ el = document.createElement('img'); el.src = cxSrc(sp.src); el.alt = ''; el.draggable = false; }
+  else if(sp.k === 'flip'){ el = document.createElement('img'); el.alt = ''; el.src = cxSrc(sp.frames[0]); sp.frames.forEach(f => { const i = new Image(); i.src = cxSrc(f); }); }
+  else if(sp.k === 'text'){
+    el = document.createElement('div');
+    el.innerHTML = sp.text.split('\n').map(line => '<div class="cxLine">' + Array.from(line).map(ch => `<span>${ch === ' ' ? '&nbsp;' : ch.replace(/[<&]/g, c => c === '<' ? '&lt;' : '&amp;')}</span>`).join('') + '</div>').join('');
+    el._chars = [...el.querySelectorAll('span')];
+  }
+  else if(sp.k === 'bubble'){
+    el = document.createElement('div');
+    el.innerHTML = (sp.name ? `<b class="cxWho" style="background:${sp.nameBg || '#1b1430'}">${sp.name}</b>` : '') + '<div class="cxSay"></div>';
+    el._say = el.querySelector('.cxSay');
+    el._full = Array.from(sp.text);
+    el._emph = sp.emph || [];
+  }
+  else if(sp.k === 'speed'){ el = document.createElement('img'); el.src = cxSpeedLines(); }
+  else if(sp.k === 'box' && /cxRays/.test(sp.cls || '')){ el = document.createElement('img'); el.src = cxRaysImg(/red/.test(sp.cls) ? 'rgba(255,59,107,' : /gold/.test(sp.cls) ? 'rgba(255,226,138,' : 'rgba(255,226,138,'); }
+  else { el = document.createElement('div'); if(sp.html) el.innerHTML = sp.html; }
+  el.className = 'cx cx_' + sp.k + ' ' + (sp.cls || '');
+  // 움직이는 것만 따로 층(레이어)으로 — 가만히 있는 배경은 한 번만 그림
+  const moving = ['x', 'y', 's', 'r', 'o', 'sk', 'bob', 'shake', 'wob'].some(k => Array.isArray(sp[k])) || sp.in || sp.out || sp.bob || sp.shake || sp.wob || sp.k === 'flip' || sp.k === 'speed' || sp.layer === 'world' || /cxRays/.test(sp.cls || '');
+  if(moving) el.style.willChange = 'transform,opacity';
+  if(sp.style) el.style.cssText += sp.style;
+  if(sp.w) el.style.width = sp.w + 'px';
+  if(sp.h) el.style.height = sp.h + 'px';
+  el.style.zIndex = sp.z || 0;
+  el.style.display = 'none';
+  return el;
+}
+const CX_TALK_CPS = 26;   // 말풍선 글자 속도 (글자/초)
+function cxRenderEl(sp, el, t, cam){
+  const on = t >= sp.t0 && t < sp.t1;
+  if(!on){ if(el._on){ el.style.display = 'none'; el._on = false; } return; }
+  if(!el._on){ el.style.display = ''; el._on = true; }
+  const age = t - sp.t0, left = sp.t1 - t;
+  let x = cxKv(sp.x ?? 640, t), y = cxKv(sp.y ?? 360, t), s = cxKv(sp.s ?? 1, t), r = cxKv(sp.r ?? 0, t), o = cxKv(sp.o ?? 1, t), sk = cxKv(sp.sk ?? 0, t);
+  // 등장·퇴장 기본 동작
+  const inT = sp.inT ?? .22, outT = sp.outT ?? .15;
+  if(sp.in === 'pop'){ const p = cxClamp(age / inT); s *= cxEase.pop(p); o *= cxClamp(p * 3); }
+  else if(sp.in === 'slam'){ const p = cxClamp(age / inT); s *= 1 + 1.6 * (1 - cxEase.out(p)); o *= cxClamp(p * 2.5); }
+  else if(sp.in === 'fade'){ o *= cxClamp(age / inT); }
+  else if(sp.in === 'left' || sp.in === 'right' || sp.in === 'up' || sp.in === 'down'){ const p = cxEase.out(cxClamp(age / inT)), d = (1 - p) * (sp.inD || 900); if(sp.in === 'left') x -= d; if(sp.in === 'right') x += d; if(sp.in === 'up') y -= d; if(sp.in === 'down') y += d; }
+  if(sp.out === 'fade') o *= cxClamp(left / outT);
+  else if(sp.out === 'zoom'){ const p = 1 - cxClamp(left / outT); s *= 1 + p * .6; o *= 1 - p; }
+  else if(sp.out === 'left' || sp.out === 'right' || sp.out === 'up'){ const p = cxEase.in(1 - cxClamp(left / outT)); if(sp.out === 'left') x -= p * 1400; if(sp.out === 'right') x += p * 1400; if(sp.out === 'up') y -= p * 900; }
+  const bob = cxKv(sp.bob || 0, t), wob = cxKv(sp.wob || 0, t), shk = cxKv(sp.shake || 0, t);
+  if(bob) y += Math.sin(t * (sp.bobF || 3)) * bob;
+  if(wob) r += Math.sin(t * 9) * wob;
+  if(shk){ x += cxNoise(t * 40, 5) * shk; y += cxNoise(t * 40, 9) * shk; }
+  // 카메라 (world 층): 깊이 d만큼 따라감
+  if(sp.layer === 'world'){
+    const d = sp.d ?? 1, z = 1 + (cam.z - 1) * d;
+    x = 640 + (x - 640 - (cam.x - 640) * d) * z; y = 360 + (y - 360 - (cam.y - 360) * d) * z; s *= z; r += cam.r * d;
+  }
+  const flip = sp.flip ? ' scaleX(-1)' : '';
+  const tf = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%) rotate(${r.toFixed(2)}deg) skewX(${sk.toFixed(2)}deg) scale(${s.toFixed(4)})${flip}`;
+  if(el._tf !== tf){ el.style.transform = tf; el._tf = tf; }
+  const os = cxClamp(o).toFixed(3);
+  if(el._o !== os){ el.style.opacity = os; el._o = os; }
+  // 종류별
+  if(sp.k === 'flip'){ const f = sp.frames[Math.floor(age * (sp.fps || 8)) % sp.frames.length]; if(el._f !== f){ el._f = f; el.src = cxSrc(f); } }
+  if(sp.k === 'speed'){ const st = Math.floor(age * 18); if(el._st !== st){ el._st = st; el.style.rotate = (cxRnd(st) * 360) + 'deg'; } }
+  if(sp.k === 'text' && sp.anim){
+    const n = el._chars.length;
+    el._chars.forEach((c, i) => {
+      const st = sp.t0 + (sp.delay || 0) + i * (sp.stagger ?? .045), p = cxClamp((t - st) / (sp.charT || .3));
+      let cs = 1, cy = 0, cr = 0, co = 1;
+      if(sp.anim === 'slam'){ cs = 1 + 1.8 * (1 - cxEase.out(p)); co = cxClamp(p * 3); cr = (1 - p) * (cxRnd(i + 5) - .5) * 40; }
+      else if(sp.anim === 'drop'){ cy = -(1 - cxEase.back(p)) * 120; co = cxClamp(p * 2); }
+      else if(sp.anim === 'type'){ co = t >= st ? 1 : 0; }
+      else if(sp.anim === 'wave'){ co = cxClamp(p * 2); cy = Math.sin(t * 8 + i * .7) * 6 - (1 - cxEase.back(p)) * 40; }
+      else if(sp.anim === 'shiver'){ co = cxClamp(p * 3); cs = 1 + 1.4 * (1 - cxEase.out(p)); cy = cxNoise(t * 30 + i * 3, i) * 5; cr = cxNoise(t * 25 + i, i + 4) * 6; }
+      const v = `translateY(${cy.toFixed(1)}px) rotate(${cr.toFixed(1)}deg) scale(${cs.toFixed(3)})`, ov = co.toFixed(2);
+      if(c._v !== v){ c.style.transform = v; c._v = v; }
+      if(c._o !== ov){ c.style.opacity = ov; c._o = ov; }
+    });
+  }
+  if(sp.k === 'bubble'){
+    const n = Math.min(el._full.length, Math.floor(Math.max(0, age - .12) * (sp.cps || CX_TALK_CPS)) + 1);
+    if(el._n !== n){
+      el._n = n;
+      let h = el._full.slice(0, n).join('').replace(/[<&]/g, c => c === '<' ? '&lt;' : '&amp;');
+      for(const w of el._emph) h = h.split(w).join(`<em>${w}</em>`);
+      el._say.innerHTML = h + `<i>${el._full.slice(n).join('').replace(/[<&]/g, '')}</i>`;
+    }
+  }
+}
+
+// 반짝이·불꽃 (결정적)
+function cxRenderParts(def, t, g){
+  const live = def.parts.some(P => t >= P.t && t <= P.t + (P.dur || 0) + P.life);
+  if(!live && !g._dirty) return;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, g.canvas.width, g.canvas.height);
+  g._dirty = live;
+  if(!live) return;
+  g.setTransform(g.canvas.width / CX_W, 0, 0, g.canvas.width / CX_W, 0, 0);
+  const S = cxSprites();
+  for(const P of def.parts){
+    if(t < P.t || t > P.t + (P.dur || 0) + P.life) continue;
+    for(let i = 0; i < P.n; i++){
+      const born = P.t + (P.dur || 0) * (i / P.n), age = t - born;
+      if(age < 0 || age > P.life) continue;
+      const r1 = cxRnd(i * 13 + (P.seed || 1)), r2 = cxRnd(i * 17 + (P.seed || 1) + 5), r3 = cxRnd(i * 23 + (P.seed || 1) + 9);
+      const a = (P.dir ?? -90) * Math.PI / 180 + (r1 - .5) * (P.spread ?? 360) * Math.PI / 180;
+      const sp = (P.v || 300) * (.4 + r2 * .8);
+      const ox = typeof P.x === 'function' ? P.x(born, i) : P.x + (r3 - .5) * (P.w || 0), oy = typeof P.y === 'function' ? P.y(born, i) : P.y + (cxRnd(i * 29 + 3) - .5) * (P.h || 0);
+      const x = ox + Math.cos(a) * sp * age, y = oy + Math.sin(a) * sp * age + .5 * (P.g || 0) * age * age;
+      const life = age / P.life, size = (P.size || 24) * (.5 + r3) * (P.shrink === false ? 1 : 1 - life * .6);
+      g.globalAlpha = cxClamp((1 - life) * 1.4) * (P.a ?? 1) * (P.twinkle ? .55 + .45 * Math.sin(t * 20 + i) : 1);
+      const spr = S[P.spr || 'gold'];
+      if(P.spin){ g.save(); g.translate(x, y); g.rotate(t * P.spin + i); g.drawImage(spr, -size / 2, -size / 2, size, size); g.restore(); }
+      else g.drawImage(spr, x - size / 2, y - size / 2, size, size);
+    }
+  }
+  g.globalAlpha = 1;
+}
+
+function cxBuild(def){
+  const root = document.getElementById('cx');
+  const scene = root.querySelector('#cxScene');
+  scene.querySelectorAll('.cx').forEach(e => e.remove());
+  const frag = document.createDocumentFragment();
+  def._els = def.els.map(sp => { const el = cxBuildEl(sp); frag.appendChild(el); return el; });
+  scene.insertBefore(frag, scene.querySelector('#cxParts'));
+}
+function cxFit(){
+  const root = document.getElementById('cx'), st = root.querySelector('#cxStage');
+  const w = root.clientWidth, h = root.clientHeight;
+  const contain = Math.min(w / CX_W, h / CX_H), cover = Math.max(w / CX_W, h / CX_H);
+  const k = w < h ? contain : Math.min(cover, contain * 1.08);   // 세로 화면은 잘리지 않게 전체, 가로는 살짝만 채움
+  st.style.transform = `translate(${(w - CX_W * k) / 2}px,${(h - CX_H * k) / 2}px) scale(${k})`;
+}
+function cxRender(def, t){
+  const root = document.getElementById('cx');
+  const bar = String(Math.floor(t / def.L));
+  if(root.dataset.bar !== bar) root.dataset.bar = bar;
+  const cam = {x: cxKv(def.cam.x, t), y: cxKv(def.cam.y, t), z: cxKv(def.cam.z, t), r: cxKv(def.cam.r || 0, t)};
+  // 흔들림
+  let sx = 0, sy = 0, sr = 0;
+  for(const [at, dur, amp] of def.shakes){ if(t >= at && t < at + dur){ const k = amp * (1 - (t - at) / dur) ** 2; sx += cxNoise(t * 45, 1) * k; sy += cxNoise(t * 45, 2) * k; sr += cxNoise(t * 30, 3) * k * .05; } }
+  const sc = root.querySelector('#cxScene'), stf = `translate(${sx.toFixed(1)}px,${sy.toFixed(1)}px) rotate(${sr.toFixed(2)}deg)`;
+  if(sc._tf !== stf){ sc.style.transform = stf; sc._tf = stf; }
+  def.els.forEach((sp, i) => cxRenderEl(sp, def._els[i], t, cam));
+  cxRenderParts(def, t, root.querySelector('#cxParts').getContext('2d'));
+  // 번쩍 (흰/빨강)
+  let fw = 0, fr = 0;
+  for(const [at, dur, col, peak] of def.flashes){ if(t >= at && t < at + dur){ const v = (peak ?? 1) * (1 - (t - at) / dur); if(col === 'red') fr = Math.max(fr, v); else fw = Math.max(fw, v); } }
+  root.querySelector('#cxFlashW').style.opacity = fw.toFixed(3);
+  root.querySelector('#cxFlashR').style.opacity = fr.toFixed(3);
+  root.querySelector('#cxBlack').style.opacity = cxClamp(cxKv(def.black, t)).toFixed(3);
+  const bars = cxKv(def.bars, t);
+  root.style.setProperty('--cxbar', (bars * 5.5).toFixed(2) + '%');
+  // 아이리스(원형으로 열리기)
+  const ir = cxKv(def.iris || 2000, t);
+  const irs = ir >= 1500 ? 'none' : `circle(${ir.toFixed(0)}px at 640px 360px)`;
+  if(sc._ir !== irs){ sc.style.clipPath = irs; sc._ir = irs; }
+}
+
+// 재생: opt = {clock()→ms, paused()→bool, stop()→bool, skip, teacher, pause, replay, end, hold, complete(at), origin()}
+function cxPlay(def, opt = {}){
+  cxPlaying?.finish(false);
+  if(!def._built){
+    def.ev.sort((a, b) => a.t - b.t);
+    def._built = true;
+  }
+  cxInstall();
+  return new Promise(resolve => {
+    const root = document.getElementById('cx');
+    cxBuild(def);
+    root.hidden = false; cxFit();
+    let frame, last = -1, wasPaused = false, lastAt, completed = false, audioBase = null, schedTo = 0;
+    const speed = Math.max(1, Number(window.CINE_TEST_SPEED) || 1);
+    const sound = () => (typeof soundOn === 'undefined' || soundOn);
+    const musicOn = () => (typeof BGM === 'undefined' || BGM.on);
+    const me = {def, finish(done){
+      cancelAnimationFrame(frame); removeEventListener('resize', cxFit);
+      if(CXA.bus) cxNewBus();
+      cxPlaying = null; root.hidden = true;
+      opt.onFinish?.(done);
+      resolve(done);
+    }};
+    cxPlaying = me;
+    addEventListener('resize', cxFit);
+    const ctl = root.querySelector('#cxCtl'); if(ctl) ctl.hidden = !opt.teacher;
+    const sk = root.querySelector('#cxSkip'); if(sk){ sk.hidden = !opt.skip; sk.onclick = () => me.finish(false); }
+    const bp = root.querySelector('#cxPause'); if(bp) bp.onclick = opt.pause || null;
+    const br = root.querySelector('#cxReplay'); if(br) br.onclick = () => { completed = false; opt.replay?.(); };
+    const be = root.querySelector('#cxEnd'); if(be) be.onclick = opt.end || null;
+    function sched(t, seek){
+      const c = CXA.ctx; if(!c || !sound()) return;
+      if(seek || audioBase === null){ cxNewBus(); audioBase = c.currentTime + .05 - t; schedTo = t; }
+      const horizon = t + .25;
+      for(const e of def.ev){
+        if(e.t < schedTo || e.t >= horizon) continue;
+        if(!CXI[e.i] || (e.mus && !musicOn())) continue;
+        try{ CXI[e.i](audioBase + e.t, e.d, e.f, e.v); }catch(err){}
+      }
+      schedTo = horizon;
+    }
+    function tick(){
+      if(opt.stop?.()) return me.finish(false);
+      const paused = !!opt.paused?.(), at = opt.origin?.();
+      if(bp){ const lb = paused ? '▶ 이어 보기' : '⏸ 멈춤'; if(bp.textContent !== lb) bp.textContent = lb; }
+      const t = Math.min(def.T, Math.max(0, (opt.clock ? opt.clock() : 0) * speed / 1000));
+      const seek = last >= 0 && (t < last - .05 || t - last > .5 || at !== lastAt);
+      if(paused && !wasPaused && CXA.bus){ cxNewBus(); audioBase = null; }
+      if(!paused){ if(cxAudio()) sched(t, seek || wasPaused); }
+      if(CXA.bus){
+        const audible = Number(sound());
+        const music = Number(musicOn());
+        if(CXA.bus.gain.value !== audible) CXA.bus.gain.value = audible;
+        if(CXA.mus.gain.value !== music) CXA.mus.gain.value = music;
+      }
+      cxRender(def, t);
+      root.dataset.t = Math.round(t * 1000);
+      last = t; lastAt = at; wasPaused = paused;
+      if(t < def.T) completed = false;
+      if(t >= def.T && !paused){
+        if(!completed && opt.complete){ completed = true; opt.complete(at); }
+        if(!opt.hold) return me.finish(true);
+      }
+      frame = requestAnimationFrame(tick);
+    }
+    tick();
+  });
+}
+
+/* =====================================================================
+   시간표 작성 도우미
+   ===================================================================== */
+// 캐릭터 대표 소리 (대사 첫머리에 한 번만 — 언더테일·동물의 숲 느낌의 오리지널 음)
+CXI.motif = (t, d, who) => {
+  const o = (type, f, at, len, v, to) => cxOsc(type, f, t + at, t + at + len, CXA.sfx, v, {to, slide: len, d: .04, s: .6, r: .03, lp: 2600});
+  if(who === 'zelda'){ o('triangle', 880, 0, .06, .16); o('triangle', 1175, .09, .07, .16); }
+  else if(who === 'honey'){ o('sawtooth', 523, 0, .09, .07); o('sawtooth', 587, .14, .13, .07, 880); }
+  else if(who === 'king'){ o('sawtooth', 196, 0, .12, .1); o('sawtooth', 220, .17, .28, .1, 330); }
+  else if(who === 'orb'){ [1568, 2093, 2637].forEach((f, k) => cxOsc('sine', f, t + k * .06, t + k * .06 + .01, CXA.sfx, .08, {d: .15, s: .001})); }
+  else if(who === 'hero'){ o('square', 392, 0, .05, .06); }
+};
+CXI.wood = (t, d, f = 1200) => { cxOsc('sine', f, t, t + .01, CXA.sfx, .3, {d: .03, s: .001}); cxOsc('triangle', f / 2, t, t + .01, CXA.sfx, .2, {d: .02, s: .001}); };
+CXI.chomp = t => { cxOsc('square', 180, t, t + .05, CXA.sfx, .14, {to: 90, slide: .06, lp: 900}); cxNoiseHit(t, .07, CXA.sfx, .2, 'bandpass', 900); };
+CXI.plate = t => { [2093, 2637, 3520].forEach((f, k) => cxOsc('sine', f * (1 + k * .003), t, t + .01, CXA.sfx, .07, {d: .5, s: .001, r: .4})); };
+CXI.trombone = (t, d) => { ['G3', 'F#3', 'F3', 'E3'].forEach((n, k) => cxOsc('sawtooth', cxHz(n), t + k * .32, t + k * .32 + (k === 3 ? .7 : .28), CXA.sfx, .07, {lp: 1300, vib: k === 3, s: .8, to: k === 3 ? cxHz('D#3') : 0, slide: .7})); };
+CXI.buzz = (t, d) => { const c = CXA.ctx, o = c.createOscillator(), g = c.createGain(), f = c.createBiquadFilter(), l = c.createOscillator(), lg = c.createGain();
+  o.type = 'sawtooth'; o.frequency.value = 210; f.type = 'lowpass'; f.frequency.value = 900; l.frequency.value = 38; lg.gain.value = 18; l.connect(lg); lg.connect(o.frequency);
+  g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.06, t + d * .8); g.gain.linearRampToValueAtTime(.0001, t + d);
+  o.connect(f); f.connect(g); g.connect(CXA.sfx); o.start(t); l.start(t); o.stop(t + d + .05); l.stop(t + d + .05); };
+CXI.pok = t => cxOsc('sine', 520, t, t + .04, CXA.sfx, .3, {to: 260, slide: .06, d: .03, s: .01});
+CXI.bonk = t => { CXI.wood(t, 0, 900); cxOsc('square', 1600, t + .03, t + .06, CXA.sfx, .04, {to: 2400, slide: .05}); };
+const CX_SFX_SET = new Set(['whoosh', 'ting', 'pop', 'tick', 'whistle', 'boom', 'spit', 'sizzle', 'scratch', 'splash', 'thunder', 'shing', 'siren', 'stamp', 'sparkle', 'rumble', 'voice', 'motif', 'wood', 'chomp', 'plate', 'trombone', 'buzz', 'pok', 'bonk']);
+
+function cxNew(bpm){
+  const L = 240 / bpm;
+  const D = {bpm, L, els: [], parts: [], ev: [], shakes: [], flashes: [], cam: {x: [[0, 640]], y: [[0, 360]], z: [[0, 1]]}, black: 0, bars: 1, T: 0};
+  D.B = (bar, beat = 0) => bar * L + beat * L / 4;
+  D.el = sp => { D.els.push(Object.assign({t0: 0, t1: 1e9}, sp)); return sp; };
+  D.sfx = (t, i, f, d) => D.ev.push({t, i, f, d});
+  D.part = p => D.parts.push(p);
+  D.shake = (t, dur, amp) => D.shakes.push([t, dur, amp]);
+  D.flash = (t, dur = .25, col = 'white', peak = 1) => D.flashes.push([t, dur, col, peak]);
+  D.camKey = (t, x, y, z, e = 'io') => { D.cam.x.push([t, x, e]); D.cam.y.push([t, y, e]); D.cam.z.push([t, z, e]); };
+  D.camCut = (t, x, y, z) => { D.camKey(t - .001, cxKv(D.cam.x, t - .002), cxKv(D.cam.y, t - .002), cxKv(D.cam.z, t - .002), 'lin'); D.camKey(t, x, y, z, 'step'); };
+  D.title = (text, t0, t1, o = {}) => D.el(Object.assign({k: 'text', text, t0, t1, anim: 'slam', cls: 'cxBig', z: 40, out: 'fade'}, o));
+  D.say = (who, text, t0, t1, o = {}) => {
+    const names = {zelda: ['생젤다 공주', '#d0428f'], honey: ['꿀벌 집사 허니', '#c7820a'], orb: ['???', '#4b4ba0'], king: ['꿀대마왕 허니', '#7b1fa2'], hero: ['용사들', '#2e8b3a']};
+    const [name, nameBg] = o.name === false ? [] : names[who] || [];
+    D.el(Object.assign({k: 'bubble', text, t0, t1, name: o.label || name, nameBg, cls: 'cxBub ' + (o.tail || 'tb') + (who === 'king' ? ' evil' : ''), in: 'pop', out: 'fade', z: 50, x: 640, y: 600}, o));
+    if(o.voice !== false) D.ev.push({t: t0 + .05, i: 'motif', f: who});
+  };
+  return D;
+}
+function cxFinish(D){
+  D.ev.forEach(e => { if(e.mus === undefined) e.mus = !CX_SFX_SET.has(e.i); });
+  return D;
+}
+
+/* =====================================================================
+   ① 프롤로그 — 120bpm D장조, 31마디 = 62초
+   (아스트라·Claude 공동 구성 + 이야기 자막 띠: 왕국 → 전설의 젤리 → 공주가 먹고 퉤 → 1→7 쪼개짐 → 7지역 → 보스들이 차지 → 공주 부탁 → 미션 두루마리 → 허니 → 출발)
+   ===================================================================== */
+// 이야기 자막 띠 (화면 위쪽, 중요한 낱말은 금색)
+function cxStoryBand(D, text, t0, t1, emph = []){
+  D.el({k: 'bubble', text, t0, t1, cls: 'cxBub cxStory', emph, in: 'up', inD: 140, inT: .3, out: 'fade', z: 58, x: 640, y: 92, w: 1100, cps: 34});
+  D.ev.push({t: t0, i: 'page'});
+}
+// 원을 따라 도는 키프레임
+function cxOrbitKf(cx, cy, rx, ry, t0, t1, phase, turns = 1){
+  const xs = [], ys = [], n = 24;
+  for(let k = 0; k <= n; k++){ const t = t0 + (t1 - t0) * k / n, a = phase + turns * Math.PI * 2 * k / n; xs.push([t, cx + Math.cos(a) * rx, 'lin']); ys.push([t, cy + Math.sin(a) * ry, 'lin']); }
+  return [xs, ys];
+}
+CXI.page = t => { cxOsc('sine', 1318, t, t + .01, CXA.sfx, .05, {d: .12, s: .001}); cxOsc('sine', 1760, t + .06, t + .07, CXA.sfx, .04, {d: .14, s: .001}); };
+CXI.crack = (t, d, f = 500) => { cxNoiseHit(t, .09, CXA.sfx, .3, 'bandpass', f * 4, {q: 4}); cxOsc('square', f, t, t + .03, CXA.sfx, .06, {to: f / 2, slide: .05}); };
+CX_SFX_SET.add('page'); CX_SFX_SET.add('crack');
+
+function cxPrologue(){
+  const D = cxNew(120), RB = D.B, L = D.L;
+  // 미션(23마디 뒤)과 허니 안내(25마디 뒤)에 한 마디씩 끼워 넣음 → 아래 B()는 원래 마디 번호, RB()는 실제 마디 번호
+  const B = (bar, beat = 0) => RB(bar + (bar >= 24 ? 1 : 0) + (bar >= 26 ? 1 : 0), beat);
+  // ---------- 음악 ----------
+  cxSong(D.ev, {at: 0, bpm: 120, bars: 2, tracks: [   // 0~1 왕국: 팡파르 → 종소리
+    {inst: 'lead', steps: 8, notes: 'A4 D5 F#5 A5 D6 . . . | - - - - - - - -', vol: .09},
+    {inst: 'brass', chords: 'D -', oct: 3, len: .5, vol: .045},
+    {inst: 'bass', steps: 8, notes: 'D2 . . . A1 . . . | G1 . . . A1 . . .', vol: .18},
+    {inst: 'pad', chords: '- Gmaj7', oct: 3, vol: .02},
+    {inst: 'bell', steps: 8, notes: '- - - - - - - - | B5 D6 F#6 A6 B6 - - -', vol: .05},
+    {drums: {c: 'x---------------|----------------', t: '--------x-x-xxxx|----------------'}, steps: 16}
+  ]});
+  cxSong(D.ev, {at: B(2), bpm: 120, bars: 2, tracks: [   // 2~3 전설의 생강젤리
+    {inst: 'pad', chords: 'Dmaj7 A', oct: 3, vol: .022},
+    {inst: 'lead', steps: 8, notes: 'F#5 . A5 . D6 . . . | C#6 . B5 . A5 . E5 .', vol: .07},
+    {inst: 'bass', steps: 8, notes: 'D2 . . . D2 . . . | A1 . . . A1 . . .', vol: .16},
+    {inst: 'bell', steps: 8, notes: 'A5 D6 F#6 A6 - - - - | - - - - - - - -', vol: .04},
+    {drums: {k: 'x-------x-------', h: '----x-------x---'}, steps: 16}
+  ]});
+  D.sfx(B(2), 'plate');
+  cxSong(D.ev, {at: B(4), bpm: 120, bars: 4, tracks: [   // 4~7 공주 (엇박 반주)
+    {inst: 'pluck', steps: 8, notes: '- F#4+A4 - F#4+A4 - F#4+A4 - F#4+A4 | - E4+G4 - E4+G4 - E4+G4 - E4+G4 | - F#4+A4 - F#4+A4 - F#4+A4 - F#4+A4 | - G4+B4 - G4+B4 - A4+C#5 - A4+C#5', vol: .06},
+    {inst: 'bass', steps: 8, notes: 'D2 - - - A1 - - - | A1 - - - E2 - - - | D2 - - - A1 - - - | G1 - - - A1 - - -', vol: .2},
+    {inst: 'celesta', steps: 8, notes: '- - - - - - - - | - - - - - - - - | - - - - - - - - | D6 - - - - - - -', vol: .08},
+    {drums: {k: 'x-------x-------', h: '----x-------x---'}, steps: 16}
+  ]});
+  D.sfx(B(4, 1), 'wood', 1400); D.sfx(B(4, 2), 'wood', 1400);
+  D.sfx(B(6), 'whoosh', 0, .3);
+  D.sfx(B(7), 'chomp'); D.sfx(B(7, 2), 'chomp');
+  D.sfx(B(8, 2), 'sizzle', 0, .9); D.sfx(B(8, 3), 'whistle', 0, .5);   // 8 정적
+  D.sfx(B(9), 'spit'); D.ev.push({t: B(9), i: 'hit', f: 'D'}); D.ev.push({t: B(9), i: 'crash'});   // 9 퉤
+  D.sfx(B(9, 1), 'sparkle', 0, .6);
+  cxSong(D.ev, {at: B(9, 2), bpm: 120, bars: 1, tracks: [{drums: {s: '--------xxxxxxxx', t: 'x-x-x-x-'}, steps: 16}]});
+  cxSong(D.ev, {at: B(10), bpm: 120, bars: 2, tracks: [   // 10~11 1→7 쪼개짐 (긴장 + 통통)
+    {inst: 'bass', steps: 8, notes: 'B1 - B1 - B1 - B1 - | G1 - G1 - A1 - A1 -', vol: .2},
+    {inst: 'lead2', chords: 'Bm A', arp: [0, 1, 2, 3, 2, 1, 2, 1], oct: 4, vol: .03},
+    {drums: {k: 'x---x---x---x---', h: 'x-x-x-x-x-x-x-x-'}, steps: 16}
+  ]});
+  [0, .5, 1].forEach(b => D.sfx(B(10, b), 'crack', 0, 420 + b * 200));
+  D.ev.push({t: B(10, 2), i: 'hit', f: 'Bm'});
+  for(let k = 0; k < 7; k++) D.sfx(B(10, 2) + .1 + k * .12, 'ting', cxHz(['D6', 'E6', 'F#6', 'G6', 'A6', 'B6', 'D7'][k]));
+  D.sfx(B(11, 2.5), 'whoosh', 0, .4);
+  cxSong(D.ev, {at: B(12), bpm: 120, bars: 2, tracks: [   // 12~13 지도 — 모험 테마
+    {inst: 'lead', steps: 8, notes: 'A4 . D5 F#5 A5 . G5 F#5 | E5 . C#5 . D5 E5 F#5 .', vol: .08},
+    {inst: 'lead2', chords: 'D A', arp: [0, 1, 2, 3, 2, 1, 2, 1], oct: 4, vol: .03},
+    {inst: 'bass', steps: 8, notes: 'D2 D2 D3 D2 D2 D2 A2 D2 | A1 A1 A2 A1 A1 A1 E2 A1', vol: .18},
+    {drums: {k: 'x---x---x---x---', s: '----x-------x---', h: 'x-x-x-x-x-x-x-x-', c: 'x---------------|----------------'}, steps: 16}
+  ]});
+  for(let k = 0; k < 6; k++) D.sfx(B(12, k * .5) + .25, 'wood', 900 + k * 90);
+  D.sfx(B(12, 3) + .25, 'ting', cxHz('A6'));
+  cxSong(D.ev, {at: B(14), bpm: 120, bars: 3, tracks: [   // 14~16 보스들 (신나는 록)
+    {inst: 'bass', steps: 8, notes: 'B1 B1 B2 B1 B1 B1 A2 B1 | G1 G1 G2 G1 G1 G1 F#2 G1 | A1 A1 A2 A1 A1 A1 E2 A1', vol: .2},
+    {inst: 'lead2', chords: 'Bm G A', arp: [0, 2, 1, 2, 0, 2, 1, 2], oct: 4, vol: .03},
+    {drums: {k: 'x-x---x-x-x---x-', s: '----x-------x---', h: 'xxxxxxxxxxxxxxxx'}, steps: 16}
+  ]});
+  [[14, 2], [14, 3], [15, 2], [15, 3], [16, 1], [16, 2], [16, 3]].forEach(([b, bt], k) => { D.sfx(B(b, bt), 'wood', 700 + (k % 3) * 120); D.ev.push({t: B(b, bt), i: 'snare'}); });
+  [14, 15, 16].forEach((b, k) => D.ev.push({t: B(b), i: 'hit', f: ['Bm', 'G', 'A'][k]}));
+  D.ev.push({t: B(17), i: 'hit', f: 'Bm'});
+  D.sfx(B(17, 2), 'trombone');
+  cxSong(D.ev, {at: B(18), bpm: 120, bars: 3, tracks: [   // 18~20 공주 부탁
+    {inst: 'pad', chords: 'G A D', oct: 3, vol: .02},
+    {inst: 'bass', steps: 4, notes: 'G2 . - - | A2 . - - | D2 . - -', vol: .17},
+    {inst: 'lead', steps: 8, notes: '- - - - - - - - | F#5 . E5 . D5 . . . | E5 . F#5 . A5 . . .', vol: .065}
+  ]});
+  cxSong(D.ev, {at: B(21), bpm: 120, bars: 3, tracks: [   // 21~23 미션 두루마리 (힘차게)
+    {inst: 'lead', steps: 8, notes: 'D5 . F#5 . A5 . D6 . | - - - - - - - - | D6 . . . . . . .', vol: .07},
+    {inst: 'lead2', chords: 'D G A', arp: [0, 1, 2, 1, 0, 1, 2, 1], oct: 4, vol: .03},
+    {inst: 'bass', steps: 8, notes: 'D2 D2 D3 D2 D2 D2 A2 D2 | G1 G1 G2 G1 G1 G1 D2 G1 | A1 A1 A2 A1 A1 A1 E2 A1', vol: .18},
+    {drums: {k: 'x---x---x---x---', s: '----x-------x---|----x-------x---|----x---xxxxxxxx', h: 'x-x-x-x-x-x-x-x-'}, steps: 16}
+  ]});
+  D.ev.push({t: B(21), i: 'hit', f: 'D'});
+  for(let k = 0; k < 7; k++) D.sfx(B(22) + k * .25 + .15, 'ting', cxHz(['D6', 'E6', 'F#6', 'G6', 'A6', 'B6', 'C#7'][k]));
+  D.ev.push({t: B(23), i: 'hit', f: 'D'}); D.ev.push({t: B(23), i: 'crash'}); D.sfx(B(23), 'sparkle', 0, .6);
+  cxSong(D.ev, {at: RB(24), bpm: 120, bars: 1, tracks: [   // (늘린 마디) 미션 축하 팡파르
+    {inst: 'lead', steps: 8, notes: 'A5 . F#5 A5 D6 . . .', vol: .08},
+    {inst: 'brass', chords: 'D', oct: 3, len: .45, vol: .035},
+    {inst: 'bass', steps: 8, notes: 'D2 D2 D3 D2 A1 A1 A2 A1', vol: .18},
+    {drums: {k: 'x---x---x---x---', s: '----x-------x-x-', h: 'x-x-x-x-x-x-x-x-'}, steps: 16}
+  ]});
+  [1, 2].forEach(b => D.sfx(RB(24, b), 'pok'));
+  D.sfx(B(24), 'sparkle', 0, .9); D.sfx(B(24, 1.5), 'whoosh', 0, .4);   // 24 빛 덩어리
+  D.sfx(B(25), 'pop'); D.sfx(B(25), 'sparkle', 0, .4);                   // 25 허니
+  cxSong(D.ev, {at: B(25), bpm: 120, bars: 1, tracks: [
+    {inst: 'celesta', steps: 8, notes: 'A5 - D6 - A5 F#5 G5 -', vol: .09},
+    {inst: 'bass', steps: 8, notes: 'D2 - A2 - D2 - A2 -', vol: .14}
+  ]});
+  D.sfx(B(25, 1), 'pok'); D.sfx(B(25, 2), 'pok');
+  cxSong(D.ev, {at: RB(27), bpm: 120, bars: 1, tracks: [   // (늘린 마디) 쉿~ 허니 찬스
+    {inst: 'celesta', steps: 8, notes: 'B5 - D6 - G6 - F#6 -', vol: .085},
+    {inst: 'bass', steps: 8, notes: 'G2 - D3 - A2 - E3 -', vol: .14},
+    {drums: {k: 'x-------x-------', h: '----x-------x---'}, steps: 16}
+  ]});
+  D.sfx(RB(27), 'sparkle', 0, .5);
+  cxSong(D.ev, {at: B(26), bpm: 120, bars: 3, tracks: [   // 26~28 출발 + 제목
+    {inst: 'lead', steps: 8, notes: 'A4 . D5 F#5 A5 . G5 F#5 | E5 . C#5 . D5 E5 F#5 . | D6 . . . . . . .', vol: .09},
+    {inst: 'brass', chords: 'D A D', oct: 3, len: .45, vol: .035},
+    {inst: 'bass', steps: 8, notes: 'D2 D2 D3 D2 D2 D2 A2 D2 | A1 A1 A2 A1 A1 A1 E2 A1 | D2 . . . . . . .', vol: .18},
+    {drums: {k: 'x---x---x---x---|x---x---x-x-x-x-|x---------------', s: '----x-------x---|----x---xxxxxxxx|----------------', h: 'x-x-x-x-x-x-x-x-|x-x-x-x-x-x-x-x-|----------------', c: '----------------|----------------|x---------------'}, steps: 16}
+  ]});
+  D.ev.push({t: B(27), i: 'hit', f: 'D'}); D.ev.push({t: B(28), i: 'hit', f: 'D'});
+
+  // ---------- 화면 ----------
+  D.bars = 1;
+  D.black = [[0, 1], [.15, 0]];
+  // 0~1: 왕국
+  D.el({k: 'img', src: 'bg_home', layer: 'world', w: 1280, t0: 0, t1: B(2)});
+  D.camKey(0, 640, 360, 1); D.camKey(B(2) - .01, 640, 300, 1.55, 'in');
+  cxStoryBand(D, '립쌤 교실 서랍 속에는 작은 왕국이 있었어요.', B(0, .5), B(2), ['립쌤 교실 서랍 속']);
+  D.title('하이립 왕국', B(1), B(2), {cls: 'cxBig gold', y: 560, stagger: .07});
+  D.sfx(B(1), 'whoosh', 0, .35);
+  // 2~3: 전설의 생강젤리 = 수업 상품
+  D.camCut(B(2), 640, 360, 1);
+  D.el({k: 'box', cls: 'cxBgVelvet', t0: B(2), t1: B(4), w: 1400, h: 800});
+  D.el({k: 'box', cls: 'cxRays gold', t0: B(2), t1: B(4), w: 1900, h: 1900, y: 330, r: [[B(2), 0], [B(4), 30, 'lin']], z: 1});
+  D.el({k: 'box', cls: 'cxPlate', t0: B(2), t1: B(4), w: 520, h: 130, y: 470, z: 3});
+  D.el({k: 'flip', frames: ['cine_jelly_1', 'cine_jelly_2', 'cine_jelly_3', 'cine_jelly_4'], fps: 8, t0: B(2), t1: B(4), w: 250, y: 345, bob: 6, z: 4, cls: 'pix'});
+  D.part({t: B(2), dur: L * 2, life: 1.2, n: 60, x: 640, y: 360, w: 500, h: 300, v: 40, size: 26, spr: 'star', twinkle: true, spin: 2});
+  cxStoryBand(D, '대대로 수업 상품의 자리를 지켜 온 보물,', B(2, .3), B(4), ['수업 상품의 자리']);
+  D.el({k: 'box', cls: 'cxRibbon', html: '🏆 수업 상품', t0: B(2, 2), t1: B(4), x: 900, y: 270, r: 12, in: 'slam', inT: .2, z: 6});
+  D.sfx(B(2, 2), 'stamp');
+  D.title('전설의 생강젤리', B(3), B(4), {cls: 'cxBig gold', y: 612, stagger: .05});
+  D.el({k: 'box', cls: 'cxShine', t0: B(3, 2), t1: B(3, 3.6), w: 110, h: 260, x: [[B(3, 2), 260], [B(3, 3.6), 1020]], y: 612, sk: -20, z: 41});
+  D.flash(B(2), .18, 'white', .7);
+  // 4~5: '생' = '생'
+  D.el({k: 'box', cls: 'cxBgPinkDots', t0: B(4), t1: B(6), w: 1400, h: 800});
+  cxStoryBand(D, '그런데 공주 생젤다가 이 젤리를 발견하고 말았어요.', B(4), B(5), ['공주 생젤다']);
+  D.el({k: 'flip', frames: ['cine_jelly_1', 'cine_jelly_2', 'cine_jelly_3', 'cine_jelly_4'], fps: 6, t0: B(4), t1: B(6), w: 170, x: 330, y: 300, bob: 5, z: 3, cls: 'pix', in: 'left', inD: 500});
+  D.el({k: 'box', cls: 'cxSign', html: '<span class="hl">생</span>강젤리', t0: B(4), t1: B(6), x: 330, y: 460, z: 4, in: 'left', inD: 500});
+  D.el({k: 'img', src: 'zelda', t0: B(4), t1: B(5, 2), w: 230, x: 930, z: 5, cls: 'pix', in: 'right', inD: 500, y: [[B(5), 340], [B(5, .25), 322, 'out'], [B(5, .5), 340, 'in'], [B(5, .75), 322, 'out'], [B(5, 1), 340, 'in']]});
+  D.el({k: 'img', src: 'zelda_drool', t0: B(5, 2), t1: B(6), w: 230, x: 930, y: 340, z: 5, cls: 'pix'});
+  D.el({k: 'box', cls: 'cxSign tag', html: '<span class="hl">생</span>젤다', t0: B(4), t1: B(6), x: 930, y: 560, z: 6, in: 'right', inD: 500});
+  [[330 - 72, 460], [930 - 58, 560]].forEach(([x, y], k) => {
+    const t0 = B(4, 1 + k);
+    D.el({k: 'box', cls: 'cxRing gold', t0, t1: t0 + .5, x, y, w: 60, h: 60, s: [[t0, .6], [t0 + .5, 2.6, 'out']], o: [[t0, 1], [t0 + .5, 0]], z: 8});
+  });
+  D.el({k: 'box', cls: 'cxEq', html: '=', t0: B(4, 2.5), t1: B(6), x: 630, y: 470, in: 'pop', z: 7});
+  D.say('zelda', '내 이름이랑 비슷하네?', B(5), B(5, 2), {x: 630, y: 215, w: 400, tail: 'tr'});
+  D.say('zelda', '내 거!', B(5, 2), B(6), {x: 680, y: 215, w: 240, tail: 'tr', emph: ['내 거!'], cls: 'cxBub tr loud'});
+  // 6~7: 쭉 뻗어서 냠 냠
+  D.el({k: 'box', cls: 'cxBgPinkDots', t0: B(6), t1: B(8), w: 1400, h: 800});
+  D.el({k: 'speed', t0: B(6), t1: B(6, 1), w: 1400, z: 2, o: .7});
+  D.el({k: 'flip', frames: ['cine_jelly_1'], t0: B(6), t1: B(6, 1.2), w: 170, x: [[B(6), 330], [B(6, 1.2), 600, 'in']], y: [[B(6), 300], [B(6, 1.2), 300, 'in']], s: [[B(6), 1], [B(6, 1.2), .4, 'in']], z: 3, cls: 'pix'});
+  D.el({k: 'img', src: 'zelda_drool', t0: B(6), t1: B(7), w: 230, x: [[B(6), 930], [B(6, .9), 640, 'back']], y: 330, s: [[B(6), 1], [B(6, .9), 1.5, 'out']], sk: [[B(6), 0], [B(6, .5), -14], [B(6, 1.2), 0]], z: 5, cls: 'pix'});
+  D.el({k: 'img', src: 'zelda_happy', t0: B(7), t1: B(8), w: 230, x: 640, y: 330, s: [[B(7), 1.5], [B(7, .15), 1.42], [B(7, .4), 1.5], [B(7, 2), 1.5], [B(7, 2.15), 1.42], [B(7, 2.4), 1.5]], z: 5, cls: 'pix'});
+  D.title('냠', B(7), B(7, 1.6), {cls: 'cxBig', x: 860, y: 260, stagger: 0, anim: 'slam', r: -10});
+  D.title('냠', B(7, 2), B(8), {cls: 'cxBig', x: 880, y: 300, stagger: 0, anim: 'slam', r: 8});
+  // 8: 정적 — 억지웃음, 빨개짐, 김
+  D.el({k: 'box', cls: 'cxBgPinkDots', t0: B(8), t1: B(9), w: 1400, h: 800});
+  D.el({k: 'img', src: 'zelda_happy', t0: B(8), t1: B(9), w: 230, x: 640, y: 330, s: [[B(8), 1.5], [B(9), 1.85, 'lin']], z: 5, cls: 'pix'});
+  D.el({k: 'box', cls: 'cxRedFace', t0: B(8), t1: B(9), w: 1400, h: 800, o: [[B(8, 1), 0], [B(9), .7, 'in']], z: 6});
+  D.part({t: B(8, 2), dur: L / 2, life: 1, n: 26, x: 640, y: 100, w: 120, v: 160, dir: -90, spread: 25, size: 50, spr: 'white', a: .7, shrink: false});
+  D.part({t: B(8, 1.5), dur: L * .6, life: .7, n: 8, x: 790, y: 180, v: 200, dir: -50, spread: 50, g: 900, size: 28, spr: 'blue'});
+  // 9: 퉤!
+  D.el({k: 'box', cls: 'cxBgFire', t0: B(9), t1: B(10), w: 1400, h: 800});
+  D.el({k: 'speed', t0: B(9), t1: B(10), w: 1500, z: 1, o: .6});
+  D.el({k: 'img', src: 'zelda_shock', t0: B(9), t1: B(10), w: 230, x: [[B(9), 640], [B(9, .3), 420, 'out']], y: 360, s: 1.6, sk: [[B(9), -25], [B(9, .6), 0, 'el']], z: 5, cls: 'pix'});
+  D.el({k: 'img', src: 'jelly_full', t0: B(9), t1: B(10), w: 150, x: [[B(9), 700], [B(9, 1.5), 1000, 'out'], [B(10), 1000]], y: [[B(9), 360], [B(9, 1.5), 330, 'out']], r: [[B(9), 0], [B(9, 1.5), 540, 'out']], z: 6});
+  D.title('맵다아아!! 퉤!', B(9), B(10), {cls: 'cxHuge fire', x: 760, y: 180, stagger: .03, anim: 'shiver', out: 'zoom', r: -6});
+  D.flash(B(9), .22, 'white', .9); D.shake(B(9), .6, 28);
+  // 10~11: 1 → 7 쪼개짐
+  D.el({k: 'box', cls: 'cxBgVelvet', t0: B(10), t1: B(12), w: 1400, h: 800});
+  D.el({k: 'box', cls: 'cxRays gold', t0: B(10), t1: B(12), w: 1700, h: 1700, y: 360, r: [[B(10), 0], [B(12), -30, 'lin']], o: [[B(10), .3], [B(10, 2), 1]], z: 1});
+  cxStoryBand(D, '매운맛에 놀라 뱉은 전설의 생강젤리는', B(10), B(10, 2), ['전설의 생강젤리']);
+  cxStoryBand(D, '그만 7조각으로 쪼개지고 말았어요!', B(10, 2), B(12), ['7조각']);
+  D.el({k: 'img', src: 'jelly_full', t0: B(10), t1: B(10, 2), w: 260, y: 370, shake: [[B(10), 0], [B(10, 1.9), 14, 'in']], z: 5});
+  [[0, 0, 60, 0], [1, 40, 40, 70], [2, -30, 80, -50]].forEach(([k, x0, len, rot]) => D.el({k: 'box', cls: 'cxCrack', t0: B(10, k * .5), t1: B(10, 2), x: 640 + x0, y: 360, w: 6, h: [[B(10, k * .5), 10], [B(10, k * .5) + .2, 160 + len, 'out']], r: rot, z: 6}));
+  D.flash(B(10, 2), .25); D.shake(B(10, 2), .4, 20);
+  const ring = k => { const a = (-90 + k * 360 / 7) * Math.PI / 180; return [640 + Math.cos(a) * 230, 370 + Math.sin(a) * 190]; };
+  for(let k = 0; k < 7; k++){ const [px, py] = ring(k), t0 = B(10, 2), out = B(11, 2.5);
+    D.el({k: 'img', src: 'piece' + (k + 1), t0, t1: B(12), w: 84, cls: 'pix', z: 7,
+      x: [[t0, 640], [t0 + .35, px, 'back'], [out, px], [B(12), 640 + (px - 640) * 4, 'in']], y: [[t0, 370], [t0 + .35, py, 'back'], [out, py], [B(12), 370 + (py - 370) * 4, 'in']],
+      r: [[t0, 0], [t0 + .35, 0], [out, 30 * (k % 2 ? 1 : -1)]], bob: 6, bobF: 4 + k * .3}); }
+  D.part({t: B(10, 2), life: .7, n: 40, x: 640, y: 370, v: 700, spread: 360, size: 32, spr: 'star', spin: 6});
+  D.title('1 → 7', B(10, 2.4), B(12), {cls: 'cxBig gold', y: 372, stagger: .1, anim: 'slam', z: 8, out: 'fade'});
+  // 12~13: 7지역으로 흩어짐
+  D.camCut(B(12), 640, 360, 1.25); D.camKey(B(13, 3), 640, 360, 1, 'out');
+  D.el({k: 'img', src: 'cine_map', layer: 'world', w: 1280, t0: B(12), t1: B(14)});
+  cxStoryBand(D, '조각들은 왕국 곳곳, 7지역으로 흩어졌어요.', B(12), B(14), ['7지역']);
+  const pins = [[.493, .15], [.73, .28], [.82, .52], [.72, .80], [.27, .80], [.165, .50], [.24, .28]];
+  pins.forEach(([u, v], k) => {
+    const land = B(12, k * .5) + .25, t0 = land - .5, px = u * 1280, py = v * 720;
+    D.el({k: 'img', src: 'piece' + (k + 1), layer: 'world', w: 64, cls: 'pix', z: 12, t0, t1: B(14),
+      x: [[t0, 640], [land, px, 'out']], y: [[t0, 360], [t0 + .25, Math.min(360, py) - 140, 'out'], [land, py, 'in']], s: [[land, 1.6], [land + .2, 1, 'back']], r: [[t0, 360], [land, 0, 'out']]});
+    D.el({k: 'box', cls: 'cxRing gold', layer: 'world', t0: land, t1: land + .55, x: px, y: py, w: 40, h: 40, s: [[land, .5], [land + .55, 3.5, 'out']], o: [[land, 1], [land + .55, 0]], z: 11});
+    D.part({t: land, life: .5, n: 12, x: px, y: py, v: 240, spread: 360, size: 22, spr: 'gold'});
+  });
+  // 14~16: 보스들이 낚아챔 (2칸 → 2칸 → 3칸)
+  const groups = [[['jelly', '#ff6fa5'], ['cookie', '#d89040']], [['candy', '#5fb8ff'], ['choco', '#8a4b2a']], [['dujjon', '#7cc35a'], ['tang', '#ff4d4d'], ['marsh', '#b9a4ff']]];
+  let pi = 0;
+  D.el({k: 'box', cls: 'cxBgDark', t0: B(14), t1: B(17), w: 1400, h: 800});
+  cxStoryBand(D, '그러자 상품 자리를 노리던 간식들이 조각을 하나씩 차지했어요!', B(14), B(17), ['상품 자리를 노리던 간식들']);
+  groups.forEach((g, gi) => {
+    const t0 = B(14 + gi), n = g.length, pw = 1280 / n;
+    g.forEach(([id, col], k) => {
+      const x = pw * (k + .5), grab = B(14 + gi, n === 2 ? 2 + k : 1 + k), idx = ++pi;
+      D.el({k: 'box', cls: 'cxPanel', html: `<img src="${cxSrc('bg_' + id)}" alt="">`, t0: t0 + k * .08, t1: B(15 + gi), w: pw - 14, h: 680, x, y: [[t0 + k * .08, -500], [t0 + k * .08 + .3, 380, 'out']], sk: -6, z: 2, style: `--pc:${col}`});
+      D.el({k: 'img', src: 'piece' + idx, t0: t0 + .3, t1: grab, w: 64, cls: 'pix', x, y: 270, bob: 8, bobF: 6, z: 4});
+      D.el({k: 'img', src: 'boss_' + id, t0: t0 + .2, t1: B(15 + gi), w: Math.min(pw * .9, id === 'jelly' ? 520 : 380), x: [[t0 + .2, x + (k % 2 ? 300 : -300)], [grab - .1, x + (k % 2 ? 60 : -60), 'out'], [grab, x, 'in']], y: [[grab - .05, 480], [grab, 430, 'out'], [grab + .2, 460, 'in']], z: 5, cls: 'pix', flip: k % 2 === 1});
+      D.el({k: 'img', src: 'piece' + idx, t0: grab, t1: B(15 + gi), w: 56, cls: 'pix', x: x + (k % 2 ? -70 : 70), y: 350, r: [[grab, -30], [grab + .3, 10, 'back']], z: 6});
+      D.el({k: 'box', cls: 'cxTak', html: '탁!', t0: grab, t1: grab + .45, x: x + (k % 2 ? -90 : 90), y: 270, in: 'slam', inT: .12, out: 'fade', z: 8});
+      D.shake(grab, .18, 8);
+    });
+  });
+  // 17: 간식들 한마디 + 전부 뺏겼다
+  D.el({k: 'img', src: 'scene2', t0: B(17), t1: B(18), w: 1280, s: [[B(17), 1.25], [B(18), 1.08, 'out']], z: 9});
+  D.say('boss', '이제 다음 수업 상품은 우리 거다!', B(17), B(18), {x: 640, y: 120, w: 560, tail: 'tb', label: '간식 보스들', nameBg: '#b3122b', cls: 'cxBub tb loud', emph: ['우리 거다!'], z: 50});
+  D.title('전부 뺏겼다.', B(17, 2), B(18), {cls: 'cxBig', y: 620, anim: 'drop', stagger: .07, z: 41});
+  D.flash(B(17), .15, 'white', .6);
+  // 18~20: 공주의 부탁
+  D.camCut(B(18), 640, 400, 1.05); D.camKey(B(21) - .01, 640, 330, 1.22, 'lin');
+  D.el({k: 'img', src: 'cine_kneel', layer: 'world', w: 1280, t0: B(18), t1: B(21)});
+  D.el({k: 'box', cls: 'cxBeam', layer: 'world', t0: B(18), t1: B(21), w: 380, h: 1000, x: 640, y: 120, r: [[B(18), -8], [B(21), 8]], o: .7, z: 2});
+  D.say('zelda', '용사들아…', B(18, 1), B(19), {x: 300, y: 150, w: 330, tail: 'tr'});
+  D.say('zelda', '7지역의 보스를 이기고, 조각을 모아 줘!', B(19), B(20), {x: 280, y: 150, w: 440, tail: 'tr', emph: ['조각을 모아 줘!']});
+  D.say('zelda', '생강젤리가 다시 수업 상품이 될 수 있게!', B(20), B(21), {x: 280, y: 150, w: 440, tail: 'tr', emph: ['다시 수업 상품']});
+  D.el({k: 'box', cls: 'cxNote', html: '↖ 입가에 젤리 부스러기', t0: B(19, 2), t1: B(21), x: 860, y: 270, in: 'left', inD: 160, inT: .25, z: 55, r: -4});
+  // 21~23: 미션 두루마리
+  D.el({k: 'img', src: 'cine_scroll', t0: B(21), t1: B(24), w: 1280, s: [[B(21), .7], [B(21, .6), 1, 'back']], o: [[B(21), 0], [B(21, .3), 1]], z: 1});
+  D.title('📜 용사들의 미션', B(21, .5), B(24), {cls: 'cxMid ink', y: 178, anim: 'drop', stagger: .05, z: 5});
+  for(let k = 0; k < 7; k++){ const x = 640 + (k - 3) * 118, fill = B(22) + k * .25 + .15;
+    D.el({k: 'box', cls: 'cxSlot', t0: B(21, 1) + k * .06, t1: B(23), x, y: 320, w: 96, h: 96, in: 'pop', z: 4});
+    D.el({k: 'img', src: 'piece' + (k + 1), t0: fill - .3, t1: B(23), w: 66, cls: 'pix', x, y: [[fill - .3, 700], [fill, 320, 'back']], z: 6});
+    D.part({t: fill, life: .4, n: 8, x, y: 320, v: 180, spread: 360, size: 20, spr: 'gold'});
+    D.el({k: 'img', src: 'piece' + (k + 1), t0: B(23), t1: B(23, .5), w: 66, cls: 'pix', x: [[B(23), x], [B(23, .45), 640, 'in']], y: [[B(23), 320], [B(23, .45), 330, 'in']], s: [[B(23), 1], [B(23, .45), .4]], z: 6}); }
+  D.title('7지역 보스를 이기면 조각이 하나씩!', B(21, 2), B(23), {cls: 'cxMid ink', y: 440, anim: 'drop', stagger: .025, z: 5});
+  D.el({k: 'img', src: 'jelly_full', t0: B(23, .45), t1: B(24), w: 170, y: 320, s: [[B(23, .45), .3], [B(23, .9), 1, 'back']], z: 7});
+  D.el({k: 'box', cls: 'cxRays gold', t0: B(23, .45), t1: B(24), w: 700, h: 700, y: 320, r: [[B(23), 0], [B(24), 40, 'lin']], z: 3});
+  D.flash(B(23, .45), .25); D.part({t: B(23, .45), life: .9, n: 40, x: 640, y: 320, v: 500, spread: 360, size: 30, spr: 'star', spin: 4});
+  D.el({k: 'box', cls: 'cxRibbon big', html: '🏆 다시 수업 상품으로!', t0: B(23, 1), t1: B(24), y: 455, in: 'slam', inT: .2, z: 8});
+  D.title('모험을 끝내면… 진짜 생강젤리가?!', B(23, 2), B(24), {cls: 'cxMid ink', y: 540, anim: 'wave', stagger: .03, z: 8});
+  // (늘린 마디) 축하: 띠 통통, 용사들 폴짝, 반짝이
+  D.el({k: 'box', cls: 'cxRibbon big', html: '🏆 다시 수업 상품으로!', t0: RB(24), t1: RB(25), y: 455, z: 9, s: [[RB(24), 1], [RB(24, .2), 1.12, 'out'], [RB(24, .5), 1], [RB(24, 1), 1], [RB(24, 1.2), 1.12, 'out'], [RB(24, 1.5), 1], [RB(24, 2), 1], [RB(24, 2.2), 1.12, 'out'], [RB(24, 2.5), 1]]});
+  for(let k = 0; k < 3; k++){ const x = 430 + k * 210;   // 두루마리 아래에서 빼꼼, 박자에 맞춰 폴짝
+    D.el({k: 'img', src: 'hero_d', t0: RB(24), t1: RB(25), w: 84, cls: 'pix', x, z: 10,
+      y: [[RB(24), 780], [RB(24, .4), 665, 'back'], [RB(24, 1) + k * .08, 665], [RB(24, 1.3) + k * .08, 628, 'out'], [RB(24, 1.6) + k * .08, 665, 'in'], [RB(24, 2) + k * .08, 665], [RB(24, 2.3) + k * .08, 628, 'out'], [RB(24, 2.6) + k * .08, 665, 'in']]}); }
+  D.part({t: RB(24), dur: L, life: 1.2, n: 60, x: 640, y: -20, w: 1280, v: 160, dir: 90, spread: 30, g: 200, size: 30, spr: 'star', spin: 3, twinkle: true});
+  // 24: 빛 덩어리 "어이! 들어 봐요!"
+  D.el({k: 'box', cls: 'cxBgNight', t0: B(24), t1: B(25), w: 1400, h: 800});
+  const orb = t => { const p = cxClamp((t - B(24)) / (L * .7)); return [1200 - 560 * cxEase.out(p) + Math.sin(p * 13) * 150 * (1 - p), 100 + 230 * cxEase.out(p) + Math.cos(p * 10) * 100 * (1 - p)]; };
+  D.part({t: B(24), dur: L, life: .6, n: 140, x: t => orb(t)[0], y: t => orb(t)[1], v: 50, spread: 360, size: 40, spr: 'gold', twinkle: true});
+  for(let k = 0; k < 32; k++){ const t = B(24) + k * L / 32; const [x, y] = orb(t + L / 64); D.el({k: 'box', cls: 'cxOrb', t0: t, t1: t + L / 32 + .001, x, y, w: 150, h: 150, z: 20}); }
+  D.say('orb', '어이! 들어 봐요!', B(24, 1.6), B(25), {x: 640, y: 560, w: 460, tail: 'tt', cls: 'cxBub tt loud'});
+  // 25: 펑 → 허니, 통통 꾸벅 "이쪽입니다!"
+  D.flash(B(25), .3); D.part({t: B(25), life: .8, n: 50, x: 640, y: 360, v: 700, spread: 360, size: 40, spr: 'star', spin: 5});
+  D.el({k: 'box', cls: 'cxBgHoney', t0: B(25), t1: B(26), w: 1400, h: 800});
+  D.el({k: 'box', cls: 'cxRays gold', t0: B(25), t1: B(26), w: 1700, h: 1700, x: 560, y: 380, r: [[B(25), 0], [B(26), 40, 'lin']], o: .55, z: 1});
+  cxStoryBand(D, '길 안내는 공주의 집사, 꿀벌 허니가 맡았어요.', B(25, .2), B(26), ['꿀벌 허니']);
+  D.el({k: 'img', src: 'honey', t0: B(25), t1: RB(27), w: 300, x: 560, z: 10, cls: 'pix', in: 'pop', inT: .3,
+    y: [[B(25, 1), 390], [B(25, 1.2), 340, 'out'], [B(25, 1.5), 390, 'in'], [B(25, 2), 390], [B(25, 2.2), 340, 'out'], [B(25, 2.5), 390, 'in']],
+    r: [[B(25, 2.6), 0], [B(25, 3), 22, 'back'], [RB(27), 22]]});
+  D.el({k: 'box', cls: 'cxName small', html: '<span>꿀벌 집사 허니</span><em>(진짜 착함)</em>', t0: B(25, .3), t1: B(26), x: 320, y: 620, in: 'left', inD: 600, sk: -12, z: 30, style: '--pc:#f2a516'});
+  D.say('honey', '이쪽입니다!', B(25, 2.6), RB(27), {x: 900, y: 250, w: 320, tail: 'tl', cls: 'cxBub tl loud'});
+  D.el({k: 'box', cls: 'cxArrow', html: '➜', t0: B(25, 2.8), t1: RB(27), x: [[B(25, 2.8), 860], [RB(27), 1010]], y: 400, z: 12});
+  // (늘린 마디) 쉿~ 허니 찬스: 빙글 돌며 윙크, 하트 반짝이
+  D.el({k: 'img', src: 'honey_shh', t0: RB(27), t1: RB(28), w: 300, cls: 'pix', z: 10, x: [[RB(27), 560], [RB(27, 1), 600, 'out']], y: [[RB(27), 390], [RB(27, .5), 340, 'out'], [RB(27, 1), 380, 'in']], r: [[RB(27), -340], [RB(27, .6), 0, 'out']], s: [[RB(27), .8], [RB(27, .6), 1, 'back']], bob: 8, bobF: 4});
+  D.part({t: RB(27), dur: L * .9, life: .9, n: 30, x: 600, y: 330, w: 260, v: 120, dir: -90, spread: 60, size: 34, spr: 'pink', twinkle: true});
+  D.say('honey', '막히면 저를 불러 주세요! 「허니 찬스」로 힌트를 드릴게요~ 쉿!', RB(27, .4), RB(28), {x: 920, y: 250, w: 430, tail: 'tl', emph: ['허니 찬스'], cps: 34});
+  D.el({k: 'img', src: 'ic_honey', t0: RB(27, 1.5), t1: RB(28), w: 64, cls: 'pix', x: 1000, y: 430, in: 'pop', z: 12, bob: 6, bobF: 6});
+  D.el({k: 'box', cls: 'cxChip', html: '🐝 허니 찬스 <b>× 3</b>', t0: RB(27, 1.5), t1: RB(28), x: 1000, y: 500, in: 'pop', z: 12});
+  // 26: 출발 → 모자 와이프
+  D.el({k: 'img', src: 'bg_home', t0: B(26), t1: B(27), w: 1280, x: [[B(26), 700], [B(27), 560, 'lin']], s: 1.15});
+  for(let k = 0; k < 3; k++) D.el({k: 'img', src: 'hero_r', t0: B(26), t1: B(27), w: 120, cls: 'pix', y: 600 + k * 10, x: [[B(26), -120 - k * 150], [B(27), 1500 - k * 150, 'lin']], bob: 12, bobF: 20, z: 5});
+  D.el({k: 'img', src: 'honey', t0: B(26), t1: B(27), w: 120, cls: 'pix', y: 470, x: [[B(26), 100], [B(27), 1650, 'lin']], bob: 14, bobF: 8, z: 6});
+  D.el({k: 'img', src: 'hero_r', t0: B(26, 3), t1: B(27, .4), w: 1700, cls: 'pix', x: [[B(26, 3), -900], [B(27, .4), 2200, 'lin']], y: 360, z: 60});
+  // 27~28: 제목 + 모험 시작
+  D.el({k: 'box', cls: 'cxBgTitle', t0: B(27), t1: B(29), w: 1400, h: 800});
+  D.el({k: 'box', cls: 'cxRays gold', t0: B(27), t1: B(29), w: 1900, h: 1900, y: 280, r: [[B(27), 0], [B(29), 20, 'lin']], z: 1});
+  D.el({k: 'img', src: 'logo', t0: B(27), t1: B(29), w: 760, y: 250, s: [[B(27), 2.6], [B(27, .8), 1, 'back']], o: [[B(27), 0], [B(27, .3), 1]], z: 10});
+  D.el({k: 'box', cls: 'cxShine', t0: B(27, 2), t1: B(28), w: 110, h: 420, x: [[B(27, 2), 220], [B(28), 1060]], y: 250, sk: -20, z: 11});
+  D.part({t: B(27), life: 1.4, n: 60, x: 640, y: 250, v: 650, spread: 360, size: 34, spr: 'star', spin: 3, g: 300});
+  D.flash(B(27), .3); D.shake(B(27), .45, 18);
+  D.title('모험 시작!', B(28), B(29), {cls: 'cxBig gold', y: 455, stagger: .06});
+  D.el({k: 'box', cls: 'cxChip', html: '<img src="' + cxSrc('piece1') + '" alt=""> 젤리 조각 <b>0 / 7</b>', t0: B(28, 1), t1: B(29), y: 545, in: 'up', inD: -120, z: 12});
+  for(let k = 0; k < 3; k++) D.el({k: 'img', src: 'hero_r', t0: B(27, 2), t1: B(29), w: 90, cls: 'pix', y: 630, x: [[B(27, 2), -100 - k * 110], [B(29), 1350 - k * 110, 'lin']], bob: 8, bobF: 22, z: 13});
+  D.el({k: 'img', src: 'honey', t0: B(27, 2), t1: B(29), w: 80, cls: 'pix', y: 580, x: [[B(27, 2), 40], [B(29), 1490, 'lin']], bob: 10, bobF: 9, z: 14});
+  D.black.push([B(28, 2), 0], [B(29), 1, 'in']);
+  D.T = B(29);
+  return cxFinish(D);
+}
+
+/* =====================================================================
+   ② 왕좌 반전 — 120bpm, 22마디 = 44초
+   (해설 없이 허니·꿀대마왕의 원래 대사로 이야기를 보여 줌. 결정적 컷 = 허니가 공주의 왕좌에 앉는 순간)
+   ===================================================================== */
+function cxReveal(short){
+  const D = cxNew(120), RB = D.B, L = D.L;
+  // 「안내는 여기까지.」 정적 장면을 위해 6마디부터 한 마디 뒤로 → B()는 원래 마디 번호, RB()는 실제
+  const B = (bar, beat = 0) => RB(bar + (bar >= 6 ? 1 : 0), beat);
+  const O = THRONE.open.map(l => cinePlain(l.t));   // 원래 대사
+  // ---------- 음악 ----------
+  cxSong(D.ev, {at: 0, bpm: 120, bars: 4, tracks: [   // 0~3 귀여운 안내 음악
+    {inst: 'celesta', steps: 8, notes: 'A5 - D6 - A5 F#5 G5 - | F#5 - A5 - D6 - - - | E5 - G5 - B5 - A5 - | F#5 - D5 - E5 - - -', vol: .09},
+    {inst: 'bass', steps: 8, notes: 'D2 - A2 - D2 - A2 - | D2 - A2 - D2 - A2 - | G1 - D2 - A1 - E2 - | D2 - A1 - D2 - - -', vol: .15},
+    {drums: {k: 'x-------x-------', h: '----x-------x---'}, steps: 16}
+  ]});
+  D.sfx(B(1, 1), 'pok'); D.sfx(B(1, 1.5), 'pok');
+  for(let k = 0; k < 7; k++) D.sfx(B(2, .5) + k * .2 + .5, 'ting', cxHz(['C6', 'D6', 'E6', 'F6', 'G6', 'A6', 'C7'][k]));
+  D.sfx(B(2, 2), 'buzz', 0, L * 1.5);
+  D.sfx(B(4), 'splash'); D.ev.push({t: B(4), i: 'hit', f: 'Dm', mus: true});   // 4 풍덩 (음악 뚝)
+  [B(4, 2), B(4, 2.4), B(5), B(5, .4), B(5, 2), B(5, 2.3), B(5, 3), B(5, 3.25)].forEach(t => D.ev.push({t, i: 'kick', mus: false}));
+  [0, .7, 1.3, 1.8, 2.2, 2.55, 2.85, 3.1, 3.3, 3.48, 3.64, 3.78, 3.9].forEach(bt => D.ev.push({t: RB(6, bt), i: 'kick', mus: false}));   // 「안내는 여기까지.」 정적 속 심장 소리
+  D.sfx(RB(6, 3), 'whistle', 0, .5);
+  D.sfx(B(6), 'rumble', 0, L * 2); D.sfx(B(6, 2), 'wood', 300);   // 6~7 변신
+  cxSong(D.ev, {at: B(7), bpm: 120, bars: 1, tracks: [{inst: 'bass', steps: 8, notes: 'D2 D2 D2 D2 D2 D2 D2 D2', vol: .22}]});
+  D.sfx(B(7), 'shing'); D.sfx(B(7, 1), 'thunder'); D.ev.push({t: B(7, 1), i: 'kick'}); D.ev.push({t: B(7, 1), i: 'hit', f: 'Dm', mus: true});
+  const evil = 'D5 . F5 . A5 . G5 F5 | E5 . . C#5 . A4 . . | D5 . F5 . A5 . Bb5 A5 | G5 . F5 . E5 . . .';
+  cxSong(D.ev, {at: B(8), bpm: 120, bars: 11, tracks: [   // 8~18 마왕 테마 (D단조, 템포 유지)
+    {inst: 'lead', steps: 8, notes: '- - - - - - - - | - - - - - - - - | ' + evil + ' | ' + evil + ' | D5 . . . . . . .', vol: .07},
+    {inst: 'organ', chords: 'Dm A Dm C Bb A Dm C Bb A Dm', oct: 3, vol: .022},
+    {inst: 'bass', steps: 8, notes: 'D2 D2 D3 D2 D2 D2 C3 D2 | A1 A1 A2 A1 A1 A1 G2 A1 | D2 D2 D3 D2 D2 D2 C3 D2 | C2 C2 C3 C2 C2 C2 Bb2 C2 | Bb1 Bb1 Bb2 Bb1 Bb1 Bb1 A2 Bb1 | A1 A1 A2 A1 A1 A1 G2 A1 | D2 D2 D3 D2 D2 D2 C3 D2 | C2 C2 C3 C2 C2 C2 Bb2 C2 | Bb1 Bb1 Bb2 Bb1 Bb1 Bb1 A2 Bb1 | A1 A1 A2 A1 A1 A1 C#2 A1 | D2 . . . A1 . . .', vol: .21},
+    {drums: {k: 'x---x---x---x---', s: '--------x-------', h: 'x-x-x-x-x-x-x-x-', c: 'x---------------|----------------|----------------|----------------'}, steps: 16}
+  ]});
+  D.ev.push({t: B(8), i: 'hit', f: 'Dm'});
+  D.sfx(B(9, 1.5), 'stamp');
+  D.sfx(B(12, 2), 'stamp');
+  for(let k = 0; k < 7; k++) D.sfx(B(15, 2) + k * .25, 'splash');
+  D.ev.push({t: B(17), i: 'hit', f: 'Dm'});
+  D.sfx(B(18, 2), 'pok'); D.sfx(B(18, 3.5), 'bonk');
+  cxSong(D.ev, {at: B(19), bpm: 120, bars: 2, tracks: [   // 19~20 결전
+    {inst: 'brass', chords: 'Dm A', oct: 3, len: .5, vol: .04},
+    {inst: 'bass', steps: 8, notes: 'D2 D2 D3 D2 D2 D2 C3 D2 | A1 A1 A2 A1 A1 A1 C#2 A1', vol: .21},
+    {drums: {k: 'x---x---x---x---', s: '----x-------x---|----x---xxxxxxxx', h: 'xxxxxxxxxxxxxxxx', c: 'x---------------'}, steps: 16}
+  ]});
+  D.ev.push({t: B(19), i: 'hit', f: 'Dm'}); D.ev.push({t: B(21), i: 'hit', f: 'Dm'}); D.ev.push({t: B(21), i: 'crash'});
+
+  // ---------- 화면 ----------
+  D.bars = 1;
+  D.black = [[0, 1], [.2, 0]];
+  const hall = 'cine_throne';
+  D.el({k: 'img', src: hall, layer: 'world', w: 1280, t0: 0, t1: B(6)});
+  D.el({k: 'box', cls: 'cxBeam', layer: 'world', t0: 0, t1: B(4), w: 380, h: 1000, x: 640, y: 120, r: [[0, -8], [B(4), 8]], o: .6, z: 2});
+  D.camKey(0, 640, 420, 1.12); D.camKey(B(4) - .01, 640, 400, 1.05, 'lin');
+  const heroX = [470, 640, 810];
+  heroX.forEach((x, k) => {
+    D.el({k: 'img', src: 'hero_u', layer: 'world', t0: 0, t1: B(5), w: 120, cls: 'pix', x: [[0, x - 700], [B(1), x, 'out']], y: [[0, 640], [B(1), 630]], z: 8});
+    D.el({k: 'img', src: 'hero_u', layer: 'world', t0: B(5), t1: B(6), w: 120, cls: 'pix', x, y: 630, z: 8});
+  });
+  // 0~1: "와아~ 조각을 다 모으셨네요!" → 통통 꾸벅 "이제 왕좌에 올려놓기만 하면 돼요."
+  D.el({k: 'img', src: 'honey_joy', layer: 'world', t0: 0, t1: B(2), w: 150, cls: 'pix', x: [[0, -100], [B(1), 300, 'out']],
+    y: [[B(1), 430], [B(1, 1.2), 395, 'out'], [B(1, 1.5), 430, 'in'], [B(1, 2), 430], [B(1, 2.2), 395, 'out'], [B(1, 2.5), 430, 'in']], r: [[B(1, 2.6), 0], [B(1, 3), 22, 'back'], [B(2), 22]], z: 9});
+  D.say('honey', '와아~ 조각을 다 모으셨네요!', B(0, .4), B(1, 1), {x: 360, y: 230, w: 440, tail: 'tl'});
+  D.say('honey', '이제 왕좌에 올려놓기만 하면 돼요.', B(1, 1), B(2, 2), {x: 420, y: 230, w: 480, tail: 'tl', emph: ['왕좌']});
+  D.el({k: 'box', cls: 'cxArrow', html: '➜', t0: B(1, 2.8), t1: B(2, 2), x: [[B(1, 2.8), 380], [B(2, 2), 520]], y: 360, r: -25, z: 12});
+  if(short) D.el({k: 'box', cls: 'cxChip', html: '<img src="' + cxSrc('piece7') + '" alt=""> 마지막 조각은 공주님이 침 닦다 찾아 주셨다!', t0: .3, t1: B(2), y: 92, in: 'up', inD: -100, z: 30});
+  // 2~3: 조각 7개가 왕좌로 둥실 + "제가… 도와드릴게요." (허니만 왕좌로)
+  for(let k = 0; k < 7; k++){ const t0 = B(2, .5) + k * .2, tx = 560 + (k % 4) * 52 + (k > 3 ? 26 : 0), ty = 300 - (k > 3 ? 34 : 0);
+    D.el({k: 'img', src: 'piece' + (k + 1), layer: 'world', w: 44, cls: 'pix', t0, t1: B(4), x: [[t0, heroX[k % 3]], [t0 + .5, tx, 'out']], y: [[t0, 560], [t0 + .5, ty, 'back']], z: 7, bob: 4, bobF: 5 + k}); }
+  D.part({t: B(3), dur: L, life: 1, n: 30, x: 640, y: 290, w: 220, h: 60, v: 50, size: 24, spr: 'gold', twinkle: true, layer: 'world'});
+  D.el({k: 'img', src: 'honey_smile', layer: 'world', t0: B(2), t1: B(4), w: 150, cls: 'pix', x: [[B(2), 300], [B(4) - .25, 640, 'io']], y: [[B(2), 430], [B(3), 240, 'io'], [B(4) - .25, 205, 'in']], s: [[B(2), 1], [B(4), .72]], r: [[B(2), 22], [B(2, 2), -10], [B(4) - .25, 0]], z: 9, bob: 4, bobF: 30});
+  D.say('honey', '제가… 도와드릴게요.', B(2, 2), B(4), {x: 960, y: 200, w: 380, tail: 'tl', cps: 9});
+  // 4: 조각 위에 쏙 → 풍덩! (조각이 꿀에 잠김)
+  D.el({k: 'img', src: 'honey_smile', layer: 'world', t0: B(4), t1: B(6), w: 150, cls: 'pix', x: 640, y: [[B(4), 205], [B(4, .3), 228, 'out']], s: .72, z: 9});
+  D.title('풍덩!', B(4), B(5), {cls: 'cxHuge honey', y: 150, stagger: .05, z: 41});
+  for(let k = 0; k < 5; k++) D.el({k: 'box', cls: 'cxDrip', layer: 'world', t0: B(4) + k * .04, t1: B(6), w: 16 + cxRnd(k) * 10, h: 40 + cxRnd(k + 5) * 34, x: 588 + k * 26, y: [[B(4) + k * .04, 268], [B(4, 2), 296 + cxRnd(k + 3) * 16, 'out']], z: 8});
+  D.part({t: B(4), life: .8, n: 30, x: 640, y: 300, v: 420, dir: -90, spread: 140, g: 1100, size: 34, spr: 'honey'});
+  D.shake(B(4), .4, 14);
+  heroX.forEach((x, k) => D.el({k: 'box', cls: 'cxMark', html: '!', layer: 'world', t0: B(4, 2) + k * .15, t1: B(6), x, y: 540, in: 'slam', inT: .12, z: 10}));
+  D.camKey(B(5), 640, 400, 1.05); D.camKey(RB(6), 640, 300, 1.45, 'io'); D.camKey(B(6) - .01, 640, 250, 2.3, 'in');
+  // 「안내는… 여기까지.」 — 음악 없이 심장 소리만, 가장자리 어둠이 좁혀 오고 허니 얼굴로 바짝
+  D.el({k: 'box', cls: 'cxVignette', t0: B(5, 2), t1: B(6), w: 1400, h: 800, o: [[B(5, 2), 0], [RB(6, 2), .75], [B(6) - .2, .95, 'in']], s: [[B(5, 2), 1.4], [B(6), 1, 'in']], z: 20});
+  D.say('honey', '안내는… 여기까지.', RB(6, .3), B(6), {x: 640, y: 590, w: 440, tail: 'tt', cps: 6, cls: 'cxBub tt loud dim'});
+  D.el({k: 'box', cls: 'cxEye', layer: 'world', t0: B(6) - .35, t1: B(6), w: 40, h: 40, x: 625, y: 218, s: [[B(6) - .35, 0], [B(6) - .1, 1.3, 'back']], z: 21});
+  D.el({k: 'box', cls: 'cxEye', layer: 'world', t0: B(6) - .35, t1: B(6), w: 40, h: 40, x: 655, y: 218, s: [[B(6) - .35, 0], [B(6) - .1, 1.3, 'back']], z: 21});
+  // 6~7: 변신 4컷
+  [['cine_turn1', B(6), B(6, 2)], ['cine_turn2', B(6, 2), B(7)], ['cine_turn3', B(7), B(7, 1)], ['cine_turn4', B(7, 1), B(8)]].forEach(([src, t0, t1], k) => {
+    D.el({k: 'img', src, t0, t1, w: 1280, s: [[t0, 1 + k * .1], [t1, 1.05 + k * .1, 'lin']], z: 3});
+    D.flash(t0, k === 3 ? .35 : .12, 'white', k === 3 ? 1 : .5);
+  });
+  [[.437, .43], [.553, .43]].forEach(([u, v]) => D.el({k: 'box', cls: 'cxEye', t0: B(7), t1: B(7, 1), w: 150, h: 150, x: 640 + (u - .5) * 1280 * 1.2, y: 360 + (v - .5) * 720 * 1.2, s: [[B(7), 0], [B(7, .4), 1.5, 'back'], [B(7, 1), 1]], r: [[B(7), 0], [B(7, 1), 90]], z: 6}));
+  D.shake(B(7, 1), .6, 26); D.flash(B(7), .15, 'red', .5);
+  // 8~9: 이름 쿵 + (진짜 착함) → 거짓말
+  D.el({k: 'box', cls: 'cxBgEvil', t0: B(8), t1: B(15), w: 1400, h: 800});
+  D.el({k: 'box', cls: 'cxRays red', t0: B(8), t1: B(15), w: 1900, h: 1900, y: 300, r: [[B(8), 0], [B(15), -90, 'lin']], z: 1});
+  D.el({k: 'img', src: 'king', t0: B(8), t1: B(9, 2), w: 400, y: 330, s: [[B(8), 1.3], [B(8, .4), 1, 'back']], z: 5, cls: 'pix'});
+  D.el({k: 'box', cls: 'cxBossCard', html: '<small>상품의 자리를 노리는 달콤한 배신자</small><b>꿀대마왕 허니</b>', t0: B(8), t1: B(9, 2), y: [[B(8), -200], [B(8, .5), 600, 'back']], w: 1400, z: 40});
+  D.el({k: 'box', cls: 'cxName small', html: '<span>꿀벌 집사 허니</span><em>(진짜 착함)</em>', t0: B(9), t1: B(9, 2), x: 1000, y: 200, in: 'right', inD: 500, sk: -12, z: 41, style: '--pc:#f2a516'});
+  D.el({k: 'box', cls: 'cxStamp', html: '거짓말', t0: B(9, 1.5), t1: B(9, 2), x: 1080, y: 200, s: [[B(9, 1.5), 3], [B(9, 1.75), 1, 'out']], r: -14, z: 42});
+  D.shake(B(8, .5), .4, 18); D.shake(B(9, 1.5), .25, 10); D.flash(B(8), .3);
+  D.part({t: B(8), dur: L * 2, life: 2, n: 40, x: 640, y: 760, w: 1300, v: 150, dir: -90, spread: 20, size: 30, spr: 'red', twinkle: true});
+  // 9.5~10.5: "후후후… 고마워요, 용사님들. 조각 모으느라 수고 많았어요." + 공손히 꾸벅
+  D.el({k: 'img', src: 'king_laugh', t0: B(9, 2), t1: B(10, 2), w: 330, y: 400, s: 1.5, z: 5, cls: 'pix', r: [[B(10), 0], [B(10, .4), 18, 'back'], [B(10, 1.2), 18], [B(10, 1.6), 0]]});
+  D.say('king', O[3], B(9, 2), B(10, 2), {x: 640, y: 120, w: 600, tail: 'tb', voice: false});
+  D.ev.push({t: B(10), i: 'motif', f: 'honey'});
+  // 10.5~12: "저는 처음부터 이 순간만 기다렸어요…" — 조각 7개가 마왕 둘레를 빙글
+  D.el({k: 'img', src: 'king', t0: B(10, 2), t1: B(15), w: 300, x: 900, y: 420, z: 5, cls: 'pix', bob: 6});
+  for(let k = 0; k < 7; k++){ const [xs, ys] = cxOrbitKf(900, 400, 230, 90, B(10, 2), B(12, 2), k * Math.PI * 2 / 7, 1.2);
+    D.el({k: 'img', src: 'piece' + (k + 1), t0: B(10, 2), t1: B(12, 2), w: 52, cls: 'pix', x: xs, y: ys, z: 6, r: [[B(10, 2), 0], [B(12, 2), 360, 'lin']]}); }
+  D.say('king', O[4], B(10, 2), B(12), {x: 430, y: 190, w: 600, tail: 'tr', emph: ['처음부터', '대신 다 모아 줬잖아요?'], cps: 30});
+  // 12~13: "수수께끼 힌트를 친절하게 알려 준 것도…" — 허니 찬스 사진 + 함정! 도장
+  D.el({k: 'box', cls: 'cxPhoto', html: `<img src="${cxSrc('honey_shh')}" alt=""><span>🐝 허니 찬스</span>`, t0: B(12), t1: B(13, 2), x: 360, y: 400, w: 260, r: -6, in: 'pop', inT: .3, z: 8});
+  D.el({k: 'box', cls: 'cxStamp', html: '함정!', t0: B(12, 2), t1: B(13, 2), x: 380, y: 470, s: [[B(12, 2), 3], [B(12, 2.3), 1, 'out']], r: -16, z: 9});
+  D.shake(B(12, 2), .25, 10);
+  D.say('king', O[5], B(12), B(13, 2), {x: 760, y: 170, w: 640, tail: 'tr', emph: ['꿀꺽'], cps: 30});
+  // 13.5~15: 회상 — 그날 공주에게 "간식" + 어쩐지!!!
+  D.el({k: 'box', cls: 'cxPhoto sepia', html: `<img src="${cxSrc('scene_find')}" alt=""><span>그날…</span>`, t0: B(13, 2), t1: B(15), x: 420, y: 390, w: 520, r: 4, in: 'pop', inT: .3, z: 8});
+  D.el({k: 'img', src: 'honey_smile', t0: B(13, 3), t1: B(15), w: 110, cls: 'pix', x: [[B(13, 3), 760], [B(14), 650, 'back']], y: 470, r: -12, z: 9});
+  D.el({k: 'box', cls: 'cxNote', html: '간식 드세요~♪', t0: B(14), t1: B(15), x: 660, y: 360, in: 'pop', z: 10, r: -6});
+  D.say('king', O[6], B(13, 2), B(15), {x: 760, y: 140, w: 640, tail: 'tr', emph: ['간식', '바로 저'], cps: 30});
+  D.el({k: 'box', cls: 'cxCutIn', t0: B(15), t1: B(15, 2), w: 1500, h: 380, x: [[B(15), 2100], [B(15, .5), 840, 'out']], y: 390, sk: -14, z: 45});
+  D.el({k: 'img', src: 'zelda_shock', t0: B(15), t1: B(15, 2), w: 260, cls: 'pix', x: [[B(15), 2000], [B(15, .6), 1080, 'out']], y: 400, shake: 6, z: 46});
+  D.title('어쩐지!!!', B(15, .5), B(15, 2), {cls: 'cxHuge shock', x: 640, y: 330, anim: 'shiver', stagger: .05, z: 47});
+  D.say('zelda', '그래서 내가 범인이 된 거였어!!!', B(15, .8), B(15, 2), {x: 620, y: 590, w: 560, tail: 'tr', emph: ['범인'], cps: 40});
+  D.shake(B(15, .5), .5, 18); D.sfx(B(15), 'whoosh', 0, .3);
+  // 15.5~17: "이제 세상의 모든 간식을 꿀에 푹~ 절여서… 전부 꿀범벅!!" — 보스 7명 위로 꿀이 주르륵
+  D.el({k: 'box', cls: 'cxBgEvil', t0: B(15, 2), t1: B(17), w: 1400, h: 800});
+  const bossRow = ['jelly', 'cookie', 'candy', 'choco', 'dujjon', 'tang', 'marsh'];
+  bossRow.forEach((id, k) => { const x = 110 + k * 177, drop = B(15, 2) + k * .25;
+    D.el({k: 'img', src: 'boss_' + id, t0: B(15, 2), t1: B(17), w: id === 'jelly' ? 220 : 160, cls: 'pix', x, y: [[B(15, 2), 800], [B(15, 2.6) + k * .05, 520, 'back']], z: 5, shake: [[drop, 0], [drop + .05, 3], [B(17), 3]]});
+    D.el({k: 'box', cls: 'cxDrip', t0: drop, t1: B(17), w: 64, h: 420, x, y: [[drop, -260], [drop + .3, 250, 'out']], z: 6});
+    D.part({t: drop + .3, life: .5, n: 8, x, y: 450, v: 260, dir: -90, spread: 160, g: 1200, size: 26, spr: 'honey'});
+    D.el({k: 'box', cls: 'cxTak honey', html: '꿀!', t0: drop + .25, t1: drop + .7, x: x + 40, y: 430, in: 'slam', inT: .1, out: 'fade', z: 7}); });
+  D.say('king', '이제 세상의 모든 간식을 꿀에 푹~ 절여 버릴 거예요!', B(15, 2), B(16, 1.5), {x: 640, y: 160, w: 640, tail: 'tb', emph: ['꿀에 푹~']});
+  D.say('king', '젤리도, 쿠키도, 사탕도, 초콜릿도… 전부 꿀범벅!!', B(16, 1.5), B(17), {x: 640, y: 160, w: 640, tail: 'tb', emph: ['전부 꿀범벅!!'], voice: false, cps: 36});
+  // 17: "상품의 자리는 이 꿀대마왕의 것이다!! 우하하하하!"
+  D.el({k: 'box', cls: 'cxBgEvil', t0: B(17), t1: B(18), w: 1400, h: 800});
+  D.el({k: 'box', cls: 'cxRays red', t0: B(17), t1: B(18), w: 1900, h: 1900, y: 330, r: [[B(17), 0], [B(18), 30, 'lin']], z: 1});
+  D.el({k: 'img', src: 'king_laugh', t0: B(17), t1: B(18), w: 420, y: 400, s: [[B(17), 1.3], [B(17, .3), 1, 'back']], z: 5, cls: 'pix', shake: 5});
+  D.say('king', O[9], B(17), B(18), {x: 640, y: 110, w: 680, tail: 'tb', emph: ['상품의 자리'], cps: 40, cls: 'cxBub tb evil loud'});
+  ['우하', '하하', '하!'].forEach((h, k) => D.el({k: 'text', text: h, t0: B(17, 1 + k * .7), t1: B(18), cls: 'cxBig red', anim: 'slam', x: 250 + k * 390, y: 620 - (k % 2) * 40, r: (k - 1) * 10, z: 41}));
+  D.shake(B(17), .4, 12); D.shake(B(17, 2), .3, 10);
+  // 18: 용사 하나가 습관처럼 답례 꾸벅 → 옆 용사가 모자 톡
+  D.camCut(B(18), 640, 400, 1.15);
+  D.el({k: 'img', src: hall, layer: 'world', w: 1280, t0: B(18), t1: B(19), o: .9});
+  D.el({k: 'box', cls: 'cxBgEvilTint', t0: B(18), t1: B(19), w: 1400, h: 800, z: 1});
+  D.el({k: 'img', src: 'king', layer: 'world', t0: B(18), t1: B(19), w: 170, x: 640, y: 215, z: 4, cls: 'pix', bob: 3});
+  D.el({k: 'img', src: 'hero_u', layer: 'world', t0: B(18), t1: B(19), w: 150, cls: 'pix', x: 560, y: 560, z: 8, r: [[B(18, 2), 0], [B(18, 2.3), 28, 'back'], [B(18, 3.5), 28], [B(19), 0, 'back']]});
+  D.el({k: 'img', src: 'hero_u', layer: 'world', t0: B(18), t1: B(19), w: 150, cls: 'pix', x: [[B(18, 3), 730], [B(18, 3.4), 650, 'in'], [B(19), 730, 'out']], y: 560, z: 9});
+  D.el({k: 'box', cls: 'cxTak', html: '톡!', layer: 'world', t0: B(18, 3.5), t1: B(19), x: 600, y: 440, in: 'slam', inT: .12, z: 10});
+  D.el({k: 'box', cls: 'cxNote', html: '(지금 꾸벅할 때가 아니잖아!)', t0: B(18, 3.5), t1: B(19), x: 960, y: 520, in: 'left', inD: 160, z: 55, r: -3});
+  // 19~20: "지금까지 배운 거 전부 물어보지! 모둠 모두 덤벼라~!" → 결전
+  D.el({k: 'box', cls: 'cxBgEvil', t0: B(19), t1: B(21), w: 1400, h: 800});
+  D.el({k: 'box', cls: 'cxRays red', t0: B(19), t1: B(21), w: 1900, h: 1900, y: 330, r: [[B(19), 0], [B(21), 40, 'lin']], z: 1});
+  D.el({k: 'img', src: 'king_laugh', t0: B(19), t1: B(21), w: 400, y: [[B(19), 900], [B(19, 1), 330, 'back']], z: 5, cls: 'pix', bob: 6});
+  for(let k = 0; k < 3; k++) D.el({k: 'img', src: 'hero_u', t0: B(19, .5), t1: B(21), w: 110, cls: 'pix', x: 420 + k * 220, y: [[B(19, .5), 900], [B(19, 1.2) + k * .1, 615, 'back']], z: 7});
+  D.say('king', O[10], B(19), B(20, 2), {x: 640, y: 120, w: 640, tail: 'tb', emph: ['모둠 모두 덤벼라~!']});
+  D.el({k: 'box', cls: 'cxBattle', html: '⚔ 최종전 · 꿀대마왕 ⚔', t0: B(20, 2), t1: B(21), y: 110, in: 'slam', z: 40});
+  D.el({k: 'box', cls: 'cxChip', html: '📝 배운 내용 퀴즈로 꿀대마왕을 물리쳐라!', t0: B(20, 2.5), t1: B(21), y: 520, in: 'up', inD: -100, z: 41});
+  D.flash(B(19), .3); D.shake(B(19), .5, 20); D.flash(B(20, 2), .2);
+  D.black.push([B(20, 3), 0], [B(21), 1, 'in']);
+  D.T = B(21);
+  return cxFinish(D);
+}
+
+/* =====================================================================
+   화면 틀·스타일 (처음 쓸 때 한 번 만들어 붙임)
+   ===================================================================== */
+const CX_CSS = `
+#cx{position:fixed;inset:0;z-index:1500;background:#07050c;overflow:hidden;font-family:Galmuri,'Malgun Gothic',sans-serif;-webkit-font-smoothing:none;user-select:none;touch-action:none}
+#cx[hidden]{display:none}
+#cxStage{position:absolute;left:0;top:0;width:1280px;height:720px;transform-origin:0 0;overflow:hidden;background:#000;contain:strict}
+#cxScene{position:absolute;inset:0}
+#cxStage::before,#cxStage::after{content:'';position:absolute;left:0;right:0;height:var(--cxbar,6%);background:#050308;z-index:95}
+#cxStage::before{top:0}#cxStage::after{bottom:0}
+.cx{position:absolute;left:0;top:0;pointer-events:none;white-space:nowrap;transform-origin:50% 50%}
+img.cx{display:block}
+.pix{image-rendering:pixelated}
+#cxParts{position:absolute;left:0;top:0;width:1280px;height:720px;z-index:70;pointer-events:none;will-change:contents}
+#cxFlashW,#cxFlashR,#cxBlack{position:absolute;inset:0;pointer-events:none;opacity:0}
+#cxFlashW{background:#fff;z-index:80}#cxFlashR{background:#ff1638;z-index:81}#cxBlack{background:#000;z-index:90}
+.cx_text{font-weight:700;color:#fff;text-align:center;line-height:1.15}
+.cx_text .cxLine{display:block}.cx_text span{display:inline-block}
+.cxBig{font-size:78px;letter-spacing:3px;--o:#2a1408}
+.cxHuge{font-size:156px;--o:#2a1408}
+.cxMid{font-size:42px;--o:#1b1020}
+.cxSmall{font-size:36px;color:#eadfca;--o:#000}
+.cx_text{text-shadow:0 6px 0 var(--o,#1b1020),5px 0 0 var(--o,#1b1020),-5px 0 0 var(--o,#1b1020),0 -5px 0 var(--o,#1b1020),4px 4px 0 var(--o,#1b1020),-4px 4px 0 var(--o,#1b1020),4px -4px 0 var(--o,#1b1020),-4px -4px 0 var(--o,#1b1020)}
+.cxSmall,.cxMid{text-shadow:0 3px 0 var(--o),3px 0 0 var(--o),-3px 0 0 var(--o),0 -3px 0 var(--o)}
+.gold{color:#ffd65a;--o:#5a2600}.shock{color:#fff;--o:#c2186b}.red{color:#ff5a5a;--o:#3a0010}.fire{color:#ffe14d;--o:#b3120a}.honey{color:#ffbf2a;--o:#5a2600}.pink{color:#ff9ad6;--o:#5a0034}
+.cxBub{background:#fff;color:#1b1430;border:5px solid #1b1430;border-radius:24px;padding:18px 26px 16px;font-size:34px;font-weight:700;white-space:normal;word-break:keep-all;line-height:1.35;box-shadow:7px 8px 0 rgba(27,20,48,.35);text-align:center}
+.cxBub.loud{font-size:48px}
+.cxBub .cxWho{position:absolute;top:-22px;left:20px;font-size:19px;color:#fff;padding:4px 12px;border-radius:9px;border:3px solid #1b1430;white-space:nowrap}
+.cxBub em{color:#e0283c;font-style:normal}
+.cxBub i{visibility:hidden;font-style:normal}
+.cxBub::after{content:'';position:absolute;width:26px;height:26px;background:inherit;border:inherit;border-width:0 5px 5px 0;border-radius:0;transform:rotate(45deg)}
+.cxBub.tb::after{bottom:-17px;left:calc(50% - 13px)}
+.cxBub.tl::after{bottom:-17px;left:44px;transform:rotate(60deg)}
+.cxBub.tr::after{bottom:-17px;right:44px;transform:rotate(30deg)}
+.cxBub.tt::after{top:-17px;left:calc(50% - 13px);transform:rotate(225deg)}
+.cxBub.evil{background:#2b0f37;color:#ffeefe;border-color:#ff3d78;box-shadow:7px 8px 0 rgba(255,40,100,.35)}
+.cxBub.evil .cxWho{border-color:#ff3d78}
+.cxBub.evil em{color:#ffd65a}
+.cxGlow{border-radius:50%;background:radial-gradient(circle,#ffcf6b 0,#ff9d2e55 22%,transparent 55%)}
+.cxRays{opacity:.95}
+.cxShine{background:linear-gradient(90deg,transparent,rgba(255,255,255,.75),transparent)}
+.cxRing{border:5px solid #fff;border-radius:50%}.cxRing.gold{border-color:#ffe27a}
+.cxPanel{overflow:hidden;border:7px solid var(--pc);background:#000;box-shadow:0 0 0 6px #0b0612}
+.cxPanel img{width:100%;height:100%;object-fit:cover;transform:skewX(6deg) scale(1.15);opacity:.85}
+.cxName{display:flex;align-items:baseline;gap:14px;background:#0d0a14;color:#fff;padding:10px 30px 10px 22px;border-left:16px solid var(--pc);font-size:38px;font-weight:700;box-shadow:6px 6px 0 rgba(0,0,0,.5)}
+.cxName.small{font-size:30px}
+.cxName em{font-style:normal;font-size:.7em;color:#ffd65a}
+.cxNote{background:#fff59d;color:#3a2a00;font-size:28px;font-weight:700;padding:8px 16px;border-radius:4px;box-shadow:4px 4px 0 rgba(0,0,0,.35)}
+.cxOrb{border-radius:50%;background:radial-gradient(circle,#fff 0 18%,#fff6c0 30%,#ffd65a88 52%,transparent 70%)}
+.cxBgPinkDots{background:radial-gradient(circle,#ffbdd9 0 9px,transparent 10px) 0 0/56px 56px,radial-gradient(circle,#ffbdd9 0 9px,transparent 10px) 28px 28px/56px 56px,#ffe3ef}
+.cxBgFire{background:radial-gradient(circle at 45% 50%,#fff1a8 0,#ffad33 22%,#ff3d1f 55%,#5c0a0a 100%)}
+.cxBgDark{background:repeating-linear-gradient(-30deg,#1a1028 0 40px,#140c20 40px 80px)}
+.cxBgNight{background:radial-gradient(circle,#ffffff22 0 2px,transparent 3px) 0 0/70px 70px,radial-gradient(ellipse at 50% 120%,#3c2a8a,#140c2e 70%)}
+.cxBgTitle{background:radial-gradient(ellipse at 50% 40%,#fff4c2 0,#ffb85c 35%,#e05d7a 75%,#4b1d5c 100%)}
+.cxBgEvil{background:radial-gradient(ellipse at 50% 45%,#7b1235 0,#3a0a2a 45%,#0c0410 100%)}
+.cxBgEvilTint{background:radial-gradient(ellipse at 50% 30%,rgba(120,0,60,.25),rgba(20,0,30,.62))}
+.cxBgVelvet{background:radial-gradient(ellipse at 50% 55%,#9b1d3a 0,#5c0c24 45%,#1c0510 100%)}
+.cxBgHoney{background:radial-gradient(circle at 45% 50%,#fff7cf 0,#ffd36b 40%,#f29b19 100%)}
+.cxRedFace{background:radial-gradient(ellipse at 50% 40%,rgba(255,30,40,.85) 0,rgba(255,30,40,.45) 20%,transparent 40%)}
+.cxPlate{border-radius:50%;background:radial-gradient(ellipse at 50% 35%,#ffffff 0,#dfe5ec 35%,#9aa6b3 70%,#5d6773 100%);box-shadow:0 14px 0 #3a3f48,0 0 0 6px #c9d1da}
+.cxSign{background:#7a4a24;border:6px solid #3b210f;color:#fff3d6;font-size:42px;font-weight:700;padding:10px 26px;border-radius:12px;box-shadow:6px 6px 0 rgba(0,0,0,.35)}
+.cxSign.tag{background:#ff8ac2;border-color:#7a1048;color:#fff}
+.cxSign .hl{display:inline-block;color:#ffd65a;transform:scale(1.25);text-shadow:0 3px 0 #000}
+.cxSign.tag .hl{color:#fff36b}
+.cxEq{font-size:110px;font-weight:700;color:#ffd65a;text-shadow:0 6px 0 #5a2600}
+.cxTak{font-size:46px;font-weight:700;color:#fff;background:#e0283c;padding:26px 34px;clip-path:polygon(50% 0,62% 22%,90% 10%,80% 38%,100% 50%,80% 62%,90% 90%,62% 78%,50% 100%,38% 78%,10% 90%,20% 62%,0 50%,20% 38%,10% 10%,38% 22%)}
+.cxFreeze{background:rgba(15,15,30,.55)}
+.cxDrip{background:linear-gradient(90deg,#f0a500,#ffd448 40%,#f7b21a);border-radius:0 0 80px 80px;box-shadow:inset -14px 0 0 rgba(160,80,0,.25)}
+.cxEye{border-radius:50%;background:radial-gradient(circle,#fff 0 6%,#ff3050 16%,rgba(255,30,60,.35) 36%,transparent 62%)}
+.cxHazard{background:repeating-linear-gradient(-45deg,#ffd400 0 32px,#151015 32px 64px)}
+.cxStamp{border:7px solid #e0283c;color:#e0283c;font-size:62px;font-weight:700;padding:4px 22px;border-radius:10px;background:rgba(255,255,255,.88);letter-spacing:6px}
+.cxBossCard{display:flex;flex-direction:column;align-items:center;padding:12px 0 18px;background:linear-gradient(90deg,transparent,rgba(24,8,30,.92) 18% 82%,transparent);clip-path:polygon(0 14%,100% 0,99% 90%,1% 100%)}
+.cxBossCard small{font-size:28px;color:#ffd2ac;letter-spacing:2px}
+.cxBossCard b{font-family:BrushTitle,Galmuri,sans-serif;font-size:132px;line-height:1.1;color:#ffdb9f;text-shadow:5px 6px 0 #731727}
+.cxCutIn{background:linear-gradient(160deg,#ffb3dc,#ff5aae);border:9px solid #fff;box-shadow:0 0 0 7px #1b1430}
+.cxBattle{font-size:52px;font-weight:700;color:#fff;background:#b3122b;padding:10px 46px;border:5px solid #ffd65a;box-shadow:6px 6px 0 rgba(0,0,0,.5)}
+.cxChip{display:flex;align-items:center;gap:12px;background:rgba(27,20,48,.92);border:4px solid #ffd65a;color:#fff;font-size:32px;font-weight:700;padding:8px 26px;border-radius:40px}
+.cxChip img{height:44px;image-rendering:pixelated}.cxChip b{color:#ffd65a}
+.cxMark{font-size:72px;font-weight:700;color:#ffd400;text-shadow:0 5px 0 #000,4px 0 0 #000,-4px 0 0 #000,0 -4px 0 #000}
+.cxArrow{font-size:90px;color:#ffd65a;text-shadow:0 5px 0 #5a2600}
+.cxBeam{background:linear-gradient(90deg,transparent,rgba(255,242,186,.4) 40%,rgba(255,242,186,.08) 72%,transparent);transform-origin:50% 0}
+.cxBub.cxStory{background:rgba(14,8,28,.9);color:#fff;border:3px solid #ffd65a;border-radius:10px;font-size:32px;padding:10px 26px;box-shadow:0 6px 0 rgba(0,0,0,.4)}
+.cxBub.cxStory::after{display:none}
+.cxBub.cxStory em{color:#ffd65a}
+.ink{color:#5a3210;--o:#fff1c4}
+.cxRibbon{font-size:30px;font-weight:700;color:#5a2600;background:linear-gradient(#ffe68a,#f5b301);padding:8px 26px;border:4px solid #7a4a00;border-radius:8px;box-shadow:5px 5px 0 rgba(0,0,0,.35)}
+.cxRibbon.big{font-size:40px;padding:10px 36px}
+.cxSlot{border:5px dashed #8a5a2a;border-radius:16px;background:rgba(255,240,200,.55)}
+.cxCrack{background:#fff8d0;border-radius:3px;transform-origin:50% 0;box-shadow:0 0 0 2px #5a2600}
+.cxPhoto{background:#fff;padding:12px 12px 46px;box-shadow:8px 10px 0 rgba(0,0,0,.4)}
+.cxPhoto img{display:block;width:100%;image-rendering:pixelated}
+.cxPhoto.sepia img{filter:sepia(.75) saturate(.8)}
+.cxPhoto span{position:absolute;left:0;right:0;bottom:8px;text-align:center;color:#333;font-size:24px;font-weight:700}
+.cxTak.honey{background:#f2a516}
+.cxVignette{background:radial-gradient(ellipse at 50% 42%,transparent 0,transparent 22%,rgba(0,0,0,.65) 42%,#000 70%)}
+.cxBub.dim{background:#1b1430;color:#fff;border-color:#8a7cc0}
+#cxCtl,#cxSkip{position:absolute;z-index:120;top:10px;right:10px;display:flex;gap:6px}
+#cxCtl[hidden],#cxSkip[hidden]{display:none}
+#cx button{font:700 15px Galmuri,sans-serif;background:#1b1430e0;color:#ffd65a;border:3px solid #fff;border-radius:8px;padding:8px 12px;cursor:pointer}
+`;
+function cxInstall(){
+  if(document.getElementById('cx')) return;
+  const st = document.createElement('style'); st.textContent = CX_CSS; document.head.appendChild(st);
+  const root = document.createElement('div'); root.id = 'cx'; root.hidden = true; root.setAttribute('aria-label', '이야기 영상');
+  root.innerHTML = '<div id="cxStage"><div id="cxScene"><canvas id="cxParts" width="640" height="360"></canvas></div><div id="cxFlashW"></div><div id="cxFlashR"></div><div id="cxBlack"></div></div>' +
+    '<div id="cxCtl" hidden><button id="cxPause">⏸ 멈춤</button><button id="cxReplay">🔁 다시 보기</button><button id="cxEnd">⏭ 끝내기</button></div><button id="cxSkip" hidden>⏭ 건너뛰기</button>';
+  document.body.appendChild(root);
+}
+
+const lab = {base: 0, pausedAt: null, def: null};
+const labNow = () => performance.now();
+const labClock = () => (lab.pausedAt ?? labNow()) - lab.base;
+window.__seek = ms => { lab.base = (lab.pausedAt ?? labNow()) - ms; };
+window.__pause = on => { if(on && lab.pausedAt == null) lab.pausedAt = labNow(); if(!on && lab.pausedAt != null){ lab.base += labNow() - lab.pausedAt; lab.pausedAt = null; } };
+function labPlay(kind){
+  cxAudio();
+  lab.def = kind === 'pro' ? cxPrologue() : cxReveal(false);
+  lab.base = labNow(); lab.pausedAt = null;
+  document.getElementById('menu').style.display = 'none';
+  const bar = document.querySelector('#bar i');
+  const iv = setInterval(() => { bar.style.width = Math.min(100, labClock() / 10 / lab.def.T) + '%'; }, 100);
+  cxPlay(lab.def, {clock: labClock, paused: () => lab.pausedAt != null, teacher: true,
+    pause: () => window.__pause(lab.pausedAt == null), replay: () => window.__seek(0), end: () => cxPlaying?.finish(false)})
+    .then(() => { clearInterval(iv); bar.style.width = 0; document.getElementById('menu').style.display = ''; });
+}
+document.querySelectorAll('[data-play]').forEach(b => b.onclick = () => labPlay(b.dataset.play));
+const q = new URLSearchParams(location.search);
+if(q.get('play')) labPlay(q.get('play'));
+</script>
+</body>
+</html>
